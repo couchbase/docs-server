@@ -192,3 +192,94 @@ See xref:manage:manage-nodes/add-node-and-rebalance.adoc[Add a Node and Rebalanc
 |===
 
 For every metric the Search Service provides, see xref:metrics-reference:search-service-metrics.adoc[Search Service Metrics].
+
+[#magma-storage]
+== Magma Storage
+
+In a healthy Magma bucket, the bucket's memory quota on each node is at least 1% of the Magma data that node holds.
+The disk write queue drains between bursts of writes, fragmentation holds near the bucket's Magma fragmentation threshold, and the disk read and write failure counters stay flat.
+
+Each metric in this section has a `bucket` label, and each node reports its own value.
+The `kv_ep_magma_` metrics are reported for Magma buckets.
+The other metrics in the table are reported for every Couchbase bucket.
+
+[cols="2,3,2,4"]
+|===
+| Metric | What it shows | Watch for | What to do
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_max_size[`kv_ep_max_size`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_logical_data_size_bytes[`kv_ep_magma_logical_data_size_bytes`]
+| The bucket's memory quota on the node, and the size of the Magma data the node holds for the bucket, change history included.
+Divide the first by the second for the bucket's memory-to-data ratio.
+| A ratio below `0.01`, Magma's minimum memory-to-data ratio of 1%.
+| Increase the bucket's memory quota, or add Data Service nodes and rebalance.
+See xref:learn:buckets-memory-and-storage/storage-engines.adoc#storage-engine-magma[Magma].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_index_resident_ratio_ratio[`kv_ep_magma_index_resident_ratio_ratio`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_block_cache_hits[`kv_ep_magma_block_cache_hits`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_block_cache_misses[`kv_ep_magma_block_cache_misses`]
+| The share of Magma's key and sequence indexes held in memory.
+Higher is better.
+The hits and misses are running totals of reads that found, or did not find, their blocks in Magma's block cache.
+For the cache hit ratio, divide the `rate()` of the hits by the `rate()` of the hits plus the misses.
+| Either ratio falling while *Background Fetch Time* rises.
+| Increase the bucket's memory quota, so that Magma can hold more of its index blocks in memory.
+
+| xref:metrics-reference:data-service-metrics.adoc#kv_bg_wait_seconds[`kv_bg_wait_seconds`],
+xref:metrics-reference:data-service-metrics.adoc#kv_ep_bg_fetched[`kv_ep_bg_fetched`]
+| How long reads of items that are not in memory wait to be fetched from disk, as a histogram.
+Charted as the average, *Background Fetch Time*: the `rate()` of `kv_bg_wait_seconds_sum` divided by the `rate()` of `kv_bg_wait_seconds_count`.
+`kv_ep_bg_fetched` counts the items read from disk, charted as *Disk Read Rate*.
+| An average wait that rises above your usual level.
+| Check the disk latency on the node.
+Consider setting *Reader Thread Settings* to *Disk i/o optimized* (see xref:manage:manage-settings/general-settings.adoc#data-settings[Data Settings]).
+This setting applies to every bucket on each node.
+If the node's kernel CPU use is also high, see xref:manage:troubleshoot/common-errors.adoc#direct-memory-reclaim[High Latency from Direct Memory Reclaim].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_pending_disk_ops_max_time_seconds[`kv_ep_pending_disk_ops_max_time_seconds`]
+| The longest time a disk read or write that's still running has taken on the node, in seconds.
+The `type` label is `read` or `write`.
+| Seconds rather than milliseconds, or a value that keeps rising.
+| Check the disk's health, and check the operating system log for I/O errors.
+Auto-failover can fail over a node whose data disk stops responding.
+See xref:learn:clusters-and-availability/automatic-failover.adoc#failover-on-data-disk-non-responsiveness[Data Disk non-responsiveness].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_queue_size[`kv_ep_queue_size`],
+xref:metrics-reference:data-service-metrics.adoc#kv_ep_flusher_todo[`kv_ep_flusher_todo`]
+| Items waiting to be written to disk, and items being written now.
+Charted as their sum, *Disk Write Queue*.
+| A queue that keeps growing instead of draining after a burst of writes.
+| Check the disk's write throughput.
+Consider setting *Writer Thread Settings* to *Disk i/o optimized* (see xref:manage:manage-settings/general-settings.adoc#data-settings[Data Settings]).
+To balance the threads that write data against the threads that compact it, see xref:learn:buckets-memory-and-storage/storage-settings.adoc#magma-flushing-and-compaction-threads[Magma Flushing and Compaction Threads], and contact Couchbase Support before you change them.
+
+| xref:metrics-reference:data-service-metrics.adoc#kv_ep_data_write_failed[`kv_ep_data_write_failed`],
+xref:metrics-reference:data-service-metrics.adoc#kv_ep_data_read_failed[`kv_ep_data_read_failed`]
+| Failed disk writes, from commits and compactions, and failed disk reads.
+Running totals, charted as *Disk Write Failures* and *Disk Read Failures*.
+| Any increase.
+| Check the node's free disk space, the permissions on the bucket's data path, and the disk's health.
+Read the Data Service log, `memcached.log` (see xref:manage:manage-logging/manage-logging.adoc#log-file-listing[Log Files]).
+Auto-failover can fail over a node with disk read and write errors.
+See xref:learn:clusters-and-availability/automatic-failover.adoc[Automatic Failover].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_fragmentation_ratio[`kv_ep_magma_fragmentation_ratio`]
+| The share of the bucket's disk space on the node that holds stale data, change history excluded, from `0` to `1`.
+Compaction holds fragmentation near the bucket's Magma fragmentation threshold, not at `0`.
+For Magma buckets, charted as *Docs Fragmentation*.
+| A value that stays above the threshold, 50% by default, for hours.
+| Check the node's CPU use and disk throughput while `kv_magma_compactions` increases.
+For write-heavy buckets, keep the default threshold.
+See xref:manage:manage-settings/configure-compact-settings.adoc[Auto-Compaction] and xref:learn:buckets-memory-and-storage/storage-settings.adoc#magma-flushing-and-compaction-threads[Magma Flushing and Compaction Threads].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_total_disk_usage_bytes[`kv_ep_magma_total_disk_usage_bytes`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_history_logical_disk_size_bytes[`kv_ep_magma_history_logical_disk_size_bytes`]
+| The disk space the bucket uses on the node, and the part of it that holds change history.
+The first is charted as *Data Total Disk Size*.
+| Disk use that grows faster than the data, or change history close to the retention size you set.
+| Check fragmentation first.
+If change history is on, reduce its retention size or time.
+See xref:learn:data/change-history.adoc[Change History].
+|===
+
+For every metric the Data Service provides, see xref:metrics-reference:data-service-metrics.adoc[Data Service Metrics] and its xref:metrics-reference:data-service-metrics-2.adoc[page 2].
