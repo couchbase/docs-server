@@ -66,7 +66,8 @@ The Query Service and the Backup Service don't require an administrator-specifie
 == Bucket Memory Quotas 
 
 You must specify a memory quota for each bucket you create. 
-This quota is allocated for the bucket on a per node basis and must be less than the total memory quota for the cluster. 
+This quota is allocated for the bucket on a per node basis.
+The memory quotas of all buckets on a node added together must not exceed the xref:learn:services-and-indexes/services/data-service.adoc[Data Service] memory quota.
 
 Set the memory quota based on the expected size of your dataset. 
 The memory quota for a bucket must support the minimum memory resident ratio of its xref:learn:buckets-memory-and-storage/storage-engines.adoc[storage engine]: 
@@ -165,8 +166,7 @@ Memory can become available when users delete documents or documents expire beca
 
 Eject data when RAM is full::
 If the bucket approaches its memory quota, the Data Service ejects documents to make space for new data. 
-It chooses the documents to eject based on the Not Recently Used (NRU) algorithm.
-This algorithm uses metadata to determine which documents have not been accessed recently.
+It ejects the documents that are accessed least often, as described in <<watermarks>>.
 
 [IMPORTANT]
 ====
@@ -206,14 +206,26 @@ For each bucket, Couchbase Server manages available memory using two watermarks:
 The `memoryHighWatermark` watermark is the threshold where Couchbase Server takes action to prevent the bucket from exceeding its memory allocation.
 When memory use reaches this watermark, the Data Service ejects items if the bucket's ejection policy allows item ejection.
 It continues ejecting items until the bucket's memory use drops to the `memoryLowWatermark` watermark.
+
+For a Couchbase bucket, the Data Service ejects items from replica vBuckets first.
+It moves on to active vBuckets when ejecting from replica vBuckets cannot reduce the bucket's memory use to `memoryLowWatermark`.
+As a result, the resident ratio of a node's replica vBuckets drops before the resident ratio of its active vBuckets.
+
 If ejection cannot free enough space, the Data Service stops ingesting data, sends error messages to clients, and displays an insufficient memory notification.
 When enough memory becomes available, data ingestion resumes.
 
 NOTE: The settings `mem_high_wat`, and `mem_low_wat` are no longer supported through `cbepctl`.
 These settings are replaced by new settings `memoryLowWatermark` and `memoryHighWatermark`, which can be configured using REST APIs.
 
-Couchbase Server selects items for ejection based on metadata that shows whether the item is Not Recently Used (NRU).
-If an item was not used recently, it becomes a candidate for ejection.
+The Data Service chooses which items to eject using a Most Frequently Used (MFU) policy:
+
+* Each item in memory has a frequency count that tends to increase each time an application reads or writes the item.
+* The Data Service ejects the items with the lowest counts first, so the items that applications use most often stay in memory.
+* Where ejecting replica data frees enough memory, the Data Service ejects replica data and leaves active data in memory.
+* In a Couchbase bucket, the Data Service does not eject an item until it has been written to disk.
+* A new item starts with a count high enough that the next ejection pass does not eject it.
+* Each time an ejection pass checks an item and does not eject it, the item's count decreases.
+An item that applications stop using eventually becomes a candidate for ejection.
 
 The relationship of `memoryLowWatermark` and `memoryHighWatermark` to the bucket's overall memory quota is illustrated as follows:
 
@@ -243,7 +255,8 @@ This prevents it from ejecting far more data than it needs to.
 [#expiry-pager]
 == Expiry Pager
 
-Scans for items that have expired, and erases them from memory and disk; after which, a _tombstone_ remains for a default period of 3 days.
+Scans the items in memory for any that have expired, and deletes them; after which, a _tombstone_ remains for a default period of 3 days.
+An expired item not in memory is deleted when xref:manage:manage-settings/configure-compact-settings.adoc[auto-compaction] runs, or when the item is next accessed.
 The expiry pager runs every 10 minutes by default.
 
 NOTE: The setting `exp_pager_stime` is no longer supported through `cbepctl`.
