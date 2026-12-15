@@ -46,11 +46,15 @@ When deciding whether to use durability, consider the trade-off between higher t
 For a write to be durable, it must meet a majority requirement.
 The majority requirement depends on the number of replicas defined for the bucket.
 
+The majority counts the copies of each vBucket: the active vBucket and its replicas, on the nodes that hold them.
+It does not count the nodes in the cluster.
+The majority stays the same after a failover, because it depends on the number of replicas configured for the bucket, not on the number of copies that remain.
+
 The following table shows the majority requirement for each replica setting:
 
 [cols="2,2"]
 |===
-| Number of Replicas | Number of Nodes Required for Majority
+| Number of Replicas | Copies of a vBucket Required for Majority
 
 | 0
 | 1
@@ -70,6 +74,8 @@ The following table shows the majority requirement for each replica setting:
 
 As shown by the table, if you configure a bucket with one replica and a node fails, you cannot perform a durable write to any vBucket that has data on the failed node.
 ====
+
+For what happens to durable writes at each stage after a Data Service node fails, see <<#node-failure-timeline>>.
 
 [#durability-requirements]
 == Durability Requirements
@@ -184,6 +190,47 @@ During a rebalance, Couchbase Server moves the active vBucket to a different nod
 If a durable write is taking place on the active vBucket as Couchbase Server moves it to a new node, it reports the write as ambiguous.
 See <<#rebalance>> for more information.
 
+[#node-failure-timeline]
+== Durable Writes When a Data Service Node Fails
+
+When a Data Service node fails, the outcome of a durable write depends on the stage the cluster has reached: the node is down but still in the cluster, the node has been failed over, or the cluster has been rebalanced.
+It also depends on the number of replicas configured for the bucket.
+Each row of the following table applies to the vBuckets that had a copy on the failed node.
+Durable writes to other vBuckets continue as normal.
+
+[cols="1,2,2"]
+|===
+| Stage | One Replica | Two Replicas
+
+| The node is down and not yet failed over
+| vBuckets that are active on the down node are unavailable until failover.
+Durable writes to vBuckets with a replica on the down node wait for its acknowledgement, then time out with an ambiguous result.
+| vBuckets that are active on the down node are unavailable until failover.
+Durable writes to vBuckets with a replica on the down node continue, because the 2 remaining copies form a majority.
+
+| The node has been failed over
+| Couchbase Server promotes replicas to replace the active vBuckets that were on the failed node.
+Each affected vBucket has 1 copy left, which is fewer than the majority of 2.
+New durable writes to these vBuckets fail at once with a durability impossible error, and durable writes that were in progress return an ambiguous result.
+Regular writes continue.
+| Couchbase Server promotes replicas to replace the active vBuckets that were on the failed node.
+Each affected vBucket has 2 copies left, so durable writes continue.
+If a second node fails over, new durable writes to vBuckets that had a copy on both nodes fail at once with a durability impossible error, and durable writes that were in progress return an ambiguous result.
+
+| The cluster has been rebalanced
+| Rebalance rebuilds the replicas on the remaining Data Service nodes, and durable writes resume.
+| Rebalance rebuilds the replicas on the remaining Data Service nodes, and durable writes resume.
+|===
+
+The node-down stage lasts until you fail the node over, or until automatic failover does, after its timeout.
+See xref:learn:clusters-and-availability/automatic-failover.adoc[].
+
+Durable writes resume after rebalance only if at least 2 Data Service nodes remain, the majority for 1 or 2 replicas.
+If fewer remain, add a Data Service node and rebalance.
+See xref:learn:clusters-and-availability/rebalance.adoc[].
+
+To have durable writes succeed on the active vBucket alone when a failover leaves fewer copies than the majority, see <<#maintaining-durable-writes>>.
+For what to do after an ambiguous result, see <<#handling-ambiguous-results>>.
 
 [#handling-ambiguous-results]
 == Handling Ambiguous Results
