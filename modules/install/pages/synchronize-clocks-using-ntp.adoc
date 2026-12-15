@@ -47,6 +47,10 @@ This configuration will provide perfect relative and absolute clock synchronizat
 This enables the NTP servers/pool on one cluster to have a relationship between the NTP servers/pool of the other cluster.
 ====
 
+Linux nodes run either the NTP daemon (ntpd) or chrony as their NTP client, and Couchbase Server works with either.
+The steps that follow use ntpd.
+For chrony, see <<chrony>>.
+
 *NTP Client Configuration*
 
 To synchronize clocks effectively on a Couchbase Server cluster, you must:
@@ -127,3 +131,73 @@ remote           refid           st t  when poll reach   delay   offset  jitter
 ----
 +
 If the output of this command shows no activity, check whether your security groups, network ACLs, or firewalls block access to the NTP port.
+
+[#chrony]
+== Clock Sync with Chrony
+
+Chrony is an implementation of NTP.
+It's the default NTP client on Red Hat Enterprise Linux 8 and later, and on Rocky Linux, AlmaLinux and Oracle Linux.
+To synchronize clocks effectively with chrony on a Couchbase Server cluster, you must:
+
+* Point chrony on each node to the same set of reference servers.
++
+Specify each time server on its own `server` line in the chrony configuration file: [.path]_/etc/chrony.conf_ on Red Hat Enterprise Linux and its derivatives, or [.path]_/etc/chrony/chrony.conf_ on Debian and Ubuntu.
+Replace any `pool` or `server` lines already in the file, so that every node uses the same reference servers.
+Also remove or comment out any `sourcedir` lines, which add servers from DHCP or from other files.
+The `iburst` option speeds up the first synchronization.
++
+----
+server ntp1.phx.xxx.com iburst
+server ntp2.phx.xxx.com iburst
+----
+
+* Start the chrony service, and set it to start at boot time.
++
+----
+sudo systemctl enable --now chronyd
+----
++
+On Debian and Ubuntu, the service is named `chrony`.
++
+Chrony reads its configuration file when the service starts.
+If you change the configuration file after chrony is running, restart the service to have the new configuration take effect.
++
+----
+sudo systemctl restart chronyd
+----
+
+For further configuration, see the https://chrony-project.org/documentation.html[chrony documentation^].
+
+To verify that chrony is working properly, run the following on each node:
+
+. Use the [.cmd]`chronyc tracking` command to view the state of the system clock.
++
+----
+$ chronyc tracking
+Reference ID    : A9FEA97B (169.254.169.123)
+Stratum         : 4
+Ref time (UTC)  : Tue Apr 25 20:44:49 2023
+System time     : 0.000001312 seconds fast of NTP time
+...
+Leap status     : Normal
+----
++
+The `Reference ID` line names the server the node synchronizes with, and `Leap status : Normal` shows that the clock is synchronized.
+If `Leap status` shows `Not synchronised`, wait for about a minute and try again.
++
+NOTE: Do not start XDCR until `Leap status` on every node in each cluster shows `Normal`.
+
+. (Optional) Use the [.cmd]`chronyc sources` command to see the time sources chrony uses and their state.
++
+----
+$ chronyc sources
+MS Name/IP address         Stratum Poll Reach LastRx Last sample
+===============================================================================
+^- 38.229.58.9                   2   6   377    56  -1619us[-1610us] +/-  122ms
+^* 169.254.169.123               3   4   377     4   +332ns[+9970ns] +/-  478us
+----
++
+Chrony currently synchronizes with the source marked `^*`.
+If no source is marked `^*`, check whether your security groups, network ACLs, or firewalls block access to the NTP port.
+
+When you run xref:cli:cbcollect-info-tool.adoc[cbcollect_info] on a node, it records the output of [.cmd]`chronyc tracking`, [.cmd]`chronyc sources`, [.cmd]`chronyc sourcestats` and [.cmd]`chronyc activity` in [.path]_couchbase.log_.
