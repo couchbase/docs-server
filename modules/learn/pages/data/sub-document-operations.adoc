@@ -1,0 +1,228 @@
+= Sub-Document Operations
+:page-topic-type: concept
+:description: pass:q[Sub-Document operations read or change parts of a JSON document by path, so your application does not need to send or receive the whole document.]
+
+[abstract]
+{description}
+
+Sub-Document operations are xref:learn:data/kv-operations.adoc[key-value operations].
+Your application gives the document's key and 1 or more paths, and the Data Service does the work on the server.
+
+[#when-to-use-sub-document-operations]
+== When to Use Sub-Document Operations
+
+Use Sub-Document operations when you work with a small part of a large document, or when several clients change different parts of the same document.
+
+Sub-Document operations reduce the data that travels between your application and the cluster.
+The Data Service still stores the whole document after each change, so they do not reduce the data that it writes to disk.
+
+If you change most of a document, or the document is small, use a xref:learn:data/kv-operations.adoc#crud-operations[whole-document operation].
+
+[#sub-document-paths]
+== Paths
+
+A path gives the location of a value in a JSON document.
+Paths follow the {sqlpp} syntax for a location in a document.
+
+The examples in this section use the following document:
+
+[source,json]
+----
+{
+  "name": "Alice",
+  "address": { "city": "Leeds" },
+  "orders": [ 101, 102, 103 ],
+  "visits": 4,
+  "last.login": "2026-01-15"
+}
+----
+
+[cols="1,2,1"]
+|====
+|Path |What It Refers To |Value
+
+|`address.city`
+|A field in an object. Separate the names with a dot.
+|`"Leeds"`
+
+|`orders[0]`
+|An element of an array. Positions start at 0.
+|`101`
+
+|`orders[-1]`
+|The last element of an array. Other negative positions are not valid.
+|`103`
+
+|`{backtick}last.login{backtick}`
+|A field whose name contains a dot or a square bracket. Put the name in backticks.
+|`"2026-01-15"`
+|====
+
+[#lookup-operations]
+== Read Parts of a Document
+
+A lookup reads 1 or more paths from a document.
+Choose an operation for each path:
+
+[cols="1,3"]
+|====
+|Operation |What It Returns
+
+|Get
+|The value at the path.
+
+|Exists
+|Whether the path exists.
+
+|Count
+|The number of elements in an array, or the number of fields in an object.
+|====
+
+[#mutation-operations]
+== Change Parts of a Document
+
+A mutation changes 1 or more paths in a document.
+Choose an operation for each path:
+
+[cols="1,3"]
+|====
+|Operation |What It Does
+
+|Upsert
+|Sets the value of a field, and adds the field if it does not exist.
+
+|Insert
+|Adds a field. Fails if the field exists.
+
+|Replace
+|Sets the value at a path. Fails if the path does not exist.
+
+|Remove
+|Deletes the field or array element at a path. Fails if the path does not exist.
+|====
+
+The parent of a new field must exist.
+For example, an upsert to `preferences.email.weekly` fails if the document has no `preferences` object.
+To create the missing objects, set the create path option.
+
+The document must also exist.
+To create it as part of the mutation, set the store semantics option to upsert or insert.
+This also creates any missing objects in the paths.
+
+As with an upsert or replace of the whole document, a mutation resets the document's expiration unless you set a new expiration or preserve the existing value.
+For more information, see xref:learn:data/kv-operations.adoc#expiration-and-touch[Set When a Document Expires].
+
+[#array-operations]
+=== Array Operations
+
+Use the following operations to add elements to an array:
+
+[cols="1,3"]
+|====
+|Operation |What It Does
+
+|Array append
+|Adds elements to the end of the array.
+
+|Array prepend
+|Adds elements to the start of the array.
+
+|Array insert
+|Adds elements at a position, and moves the later elements along.
+
+|Array add unique
+|Adds a value if the array does not already contain it, and fails if it does.
+The value and every element in the array must be a string, a number, a Boolean, or null.
+|====
+
+The array must exist.
+For the append, prepend, and add unique operations, you can set the create path option to create it.
+For the insert operation, give a position from 0 to the length of the array.
+
+[#counter-operations]
+=== Counter Operations
+
+The increment and decrement operations add to or subtract from an integer in the document, and return the new value.
+If the field does not exist but its parent does, the operation creates the field, starting from 0.
+
+Unlike a xref:learn:data/kv-operations.adoc#counters[counter document], a counter field can be negative.
+It holds a signed 64-bit integer, and an operation that takes it out of range fails.
+
+[#multiple-paths]
+== Work with Several Paths at Once
+
+You can send several operations on the same document in 1 request:
+
+Mutation operations:: Either all of the operations succeed or none of them do.
+If 1 operation fails, the document does not change.
+
+Lookup operations:: Each operation succeeds or fails independently.
+All of them read the same version of the document.
+
+[#concurrent-changes]
+== Change a Document from Several Clients
+
+The Data Service applies each mutation to the latest version of the document, so clients that change different paths do not overwrite each other.
+Array append and counter operations from several clients on the same path also all take effect.
+
+Pass a xref:learn:data/kv-operations.adoc#optimistic-locking[CAS value] when your change depends on a value that you read earlier.
+
+[#sub-document-xattrs]
+== Extended Attributes
+
+Sub-Document operations can also read and change a document's extended attributes, which hold metadata for libraries and frameworks separately from the document's contents.
+Set the extended attribute option on the path.
+You can change extended attributes and the document's contents in the same mutation.
+
+A binary document can have extended attributes too, although its contents have no paths.
+
+For more information, see xref:learn:data/extended-attributes-fundamentals.adoc[].
+
+[#sub-document-replica-reads]
+== Read Parts of a Document from Replicas
+
+In Couchbase Server 7.6 and later, you can run a lookup on replicas when the active copy of a document is unavailable.
+You can return the first copy to arrive, or every copy.
+
+A replica can be behind the active copy.
+For when to read from replicas, see xref:learn:data/kv-operations.adoc#replica-reads[Read from Replicas].
+
+[#sub-document-requirements]
+== Requirements and Limits
+
+Grant your application the xref:learn:security/roles.adoc#data-reader[Data Reader] role for lookup operations, and the xref:learn:security/roles.adoc#data-writer[Data Writer] role for mutation operations.
+
+The following limits apply.
+For other limits, see xref:learn:clusters-and-availability/size-limitations.adoc[].
+
+[cols="2,3"]
+|====
+|Limit |Value
+
+|Operations in 1 request
+|16
+
+|Length of a path
+|1024 bytes
+
+|Depth of a path
+|32 levels, including the document itself.
+A path can contain up to 31 field names and array positions.
+|====
+
+[#see-also]
+== See Also
+
+* To run Sub-Document operations from your application, see the guide for your SDK:
+xref:c-sdk:howtos:subdocument-operations.adoc[C],
+xref:dotnet-sdk:howtos:subdocument-operations.adoc[.NET],
+xref:cxx-sdk:howtos:subdocument-operations.adoc[{cpp}],
+xref:go-sdk:howtos:subdocument-operations.adoc[Go],
+xref:java-sdk:howtos:subdocument-operations.adoc[Java],
+xref:nodejs-sdk:howtos:subdocument-operations.adoc[Node.js],
+xref:php-sdk:howtos:subdocument-operations.adoc[PHP],
+xref:python-sdk:howtos:subdocument-operations.adoc[Python],
+xref:ruby-sdk:howtos:subdocument-operations.adoc[Ruby],
+xref:rust-sdk:howtos:subdocument-operations.adoc[Rust], or
+xref:scala-sdk:howtos:subdocument-operations.adoc[Scala].
+* For more information about the structure of a JSON document, see xref:learn:data/data.adoc[].
