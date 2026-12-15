@@ -30,7 +30,7 @@ cbepctl [host]:11210 -b [bucket-name] -u [administrator-name] -p [administrator-
 The syntax to set the out-of-memory threshold is:
 
 ----
-cbepctl [host]:11210 -b [bucket-name] -u [administrator-name] -p [administrator-password] set flush_param mutation_mem_threshold [value]
+cbepctl [host]:11210 -b [bucket-name] -u [administrator-name] -p [administrator-password] set flush_param mutation_mem_ratio [value]
 ----
 
 == Description
@@ -51,6 +51,12 @@ For example, five (5) writer threads is a valid setting if the underlying hardwa
 +
 These settings are replaced by new settings `expiryPagerSleepTime`, `warmupBehavior`, `memoryLowWatermark`, and `memoryHighWatermark`, which can be configured using REST APIs.
 See xref:rest-api:rest-bucket-create.adoc[Creating and Editing Buckets].
+
+* `cbepctl` refuses the settings `access_scanner_enabled` and `exp_pager_stime`.
+Set them with the REST parameters xref:rest-api:rest-bucket-create.adoc#accessscannerenabled[`accessScannerEnabled`] and xref:rest-api:rest-bucket-create.adoc#expirypagersleeptime[`expiryPagerSleepTime`].
+
+* Couchbase Server sets `max_size`, `durability_min_level`, `max_ttl`, `history_retention_seconds`, and `history_retention_bytes` from the bucket's settings, and replaces any value set with `cbepctl`.
+To change them, use the REST parameters xref:rest-api:rest-bucket-create.adoc#ramQuota[`ramQuota`], xref:rest-api:rest-bucket-create.adoc#durabilityminlevel[`durabilityMinLevel`], xref:rest-api:rest-bucket-create.adoc#maxttl[`maxTTL`], xref:rest-api:rest-bucket-create.adoc#historyretentionseconds[`historyRetentionSeconds`], and xref:rest-api:rest-bucket-create.adoc#historyretentionbytes[`historyRetentionBytes`].
 ====
 
 alog_sleep_time, alog_task_time::
@@ -69,9 +75,9 @@ The scanner should be configured to minimize the likelihood of this problem.
 NOTE: The access scanner always scans the entire key table,
 so increasing the frequency of the scans will not decrease the amount of work the scanner is doing.
 
-mutation_mem_threshold::
-By default, Couchbase Server sends clients a temporary out-of-memory error message if RAM is 95% consumed and only 5% RAM remains for overhead.
-Use the `cbepctl set flush_param mutation_mem-threshold` command parameter to change this threshold value.
+mutation_mem_ratio::
+By default, Couchbase Server sends clients a temporary out-of-memory error message when the bucket uses 93% of its quota.
+Use the `cbepctl set flush_param mutation_mem_ratio` command parameter to change this threshold, as a ratio of the bucket quota from `0.0` to `1.0`.
 +
 NOTE: Do not change this default to a higher value.
 However, this value might be reduced if you need more RAM for system overhead such as disk queue or for server data structures.
@@ -81,6 +87,7 @@ However, this value might be reduced if you need more RAM for system overhead su
 The following are the command options:
 
 .set flush_param options
+[cols="50,73"]
 |===
 | Option | Description
 
@@ -90,64 +97,201 @@ The following are the command options:
 | `alog_task_time`
 | Access scanner next task time (UTC)
 
-| `backfile_mem_threshold`
-| Memory threshold (%) on the current bucket quota before backfill task is made to back off.
+| `backfill_mem_threshold`
+| Memory threshold, as a percentage of the bucket quota, above which the backfill task backs off.
+Range: `0` to `100`.
+Default: `96`.
 
-| `bg_fetch_delay`
-| Delay before executing a bg fetch (test feature).
+| `bfilter_enabled`
+| Enables (`true`) or disables (`false`) the bloom filters.
+Default: `true`.
 
-| `couch_response_timeout`
-| timeout in receiving a response from CouchDB.
+| `bfilter_residency_threshold`
+| For a bucket with full eviction: the resident ratio below which compaction adds all items to the bloom filter.
+Range: `0.0` to `1.0`.
+Default: `0.1`.
 
-| `flushall_enabled`
-| Deprecated.
-Enable flush operation.
+| `dcp_min_compression_ratio`
+| When a DCP consumer enables value compression, the producer sends a document compressed only if the compressed size is less than this ratio of its original size.
+It applies to all producers.
+Minimum: `0.0`.
+Default: `0.85`.
 
-| `max_size`
-| Maximum memory used by the server.
+| `defragmenter_age_threshold`
+| How old a document must be, in defragmenter passes, for the defragmenter to consider it.
+Range: `0` to `255`.
+Default: `1`.
 
-| `mutation_mem_threshold`
-| Amount of RAM that can be consumed in that caching layer before clients start receiving temporary out of memory messages.
+| `defragmenter_auto_lower_threshold`
+| When `defragmenter_mode` is not `static`: the scored fragmentation above which the defragmenter uses a sleep time between `defragmenter_auto_min_sleep` and `defragmenter_auto_max_sleep`.
+A floating-point number.
+Default: `0.07`.
 
-| `timing_log`
-| Path to log detailed timing stats.
+| `defragmenter_auto_max_sleep`
+| When `defragmenter_mode` is not `static`: the longest sleep time, in seconds, the defragmenter can use.
+A floating-point number.
+Default: `10.0`.
 
-| `klog_compactor_queue_cap`
-| Queue cap to throttle the log compactor.
+| `defragmenter_auto_min_sleep`
+| When `defragmenter_mode` is not `static`: the shortest sleep time, in seconds, the defragmenter can use.
+A floating-point number.
+Default: `0.6`.
 
-| `klog_max_log_size`
-| Maximum size of a mutation log file allowed.
+| `defragmenter_auto_pid_d`
+| When `defragmenter_mode` is `auto_pid`: the D term of the proportional-integral-derivative (PID) controller.
+A floating-point number.
+Default: `0.0`.
 
-| `klog_max_entry_ratio`
-| Max ratio of # of items logged to # of unique items.
+| `defragmenter_auto_pid_dt`
+| When `defragmenter_mode` is `auto_pid`: the interval term of the PID controller, in milliseconds.
+Default: `30000`.
 
-| `pager_unbiased_period`
-| Period after last access scanner run during which item pager preserve working set.
+| `defragmenter_auto_pid_i`
+| When `defragmenter_mode` is `auto_pid`: the I term of the PID controller.
+A floating-point number.
+Default: `0.0000197`.
 
-| `queue_age_cap`
-| Maximum queue age before flushing data.
+| `defragmenter_auto_pid_p`
+| When `defragmenter_mode` is `auto_pid`: the P term of the PID controller.
+A floating-point number.
+Default: `52`.
 
-| `max_txn_size`
-| Maximum number of items in a flusher transaction.
+| `defragmenter_auto_upper_threshold`
+| When `defragmenter_mode` is `auto_linear`: the scored fragmentation above which the defragmenter uses `defragmenter_auto_min_sleep`.
+A floating-point number.
+Default: `0.25`.
 
-| `min_data_age`
-| Minimum data age before flushing data.
+| `defragmenter_chunk_duration`
+| Maximum time, in milliseconds, the defragmenter task runs before it pauses until the next run.
+Minimum: `1`.
+Default: `20`.
 
-| `item_compressor_interval`
-| How often the item compressor task should be run, in milliseconds.
-Default value is 250.
+| `defragmenter_enabled`
+| Enables (`true`) or disables (`false`) the defragmenter.
+Default: `true`.
+
+| `defragmenter_interval`
+| When `defragmenter_mode` is `static`: how often the defragmenter task runs, in seconds.
+Default: `10.0`.
+
+| `defragmenter_mode`
+| How the defragmenter sets its sleep time: `static` (uses `defragmenter_interval`), `auto_linear`, or `auto_pid`.
+Default: `auto_pid`.
+
+| `defragmenter_stored_value_age_threshold`
+| How old a stored value (key and metadata) must be, in defragmenter passes, for the defragmenter to consider it.
+Range: `0` to `255`.
+Default: `1`.
+
+| `durability_min_level`
+| The bucket's minimum durability level: the Data Service raises any write with a lower level to this level, which can turn a normal write into a synchronous write.
+One of `none`, `majority`, `majority_and_persist_on_master`, or `persist_to_majority`.
+Default: `none`.
+Couchbase Server sets this from the bucket's xref:rest-api:rest-bucket-create.adoc#durabilityminlevel[`durabilityMinLevel`] setting.
+
+| `exp_pager_enabled`
+| Enables (`true`) or disables (`false`) the expiry pager.
+Default: `true`.
+
+| `exp_pager_initial_run_time`
+| Hour in Coordinated Universal Time (UTC), from `0` to `23`, of the expiry pager's first run.
+`-1` or `disable` starts the first run after the expiry pager's sleep time (xref:rest-api:rest-bucket-create.adoc#expirypagersleeptime[`expiryPagerSleepTime`]).
+Default: `-1`.
+
+| `flush_batch_max_bytes`
+| Maximum size, in bytes, of a single batch the flusher passes to storage for persistence.
+Minimum: `1`.
+Default: `2147483648` (2{nbsp}GiB).
+
+| `history_retention_bytes`
+| For a Magma bucket: the maximum size, in bytes, of change history the bucket aims to keep on disk.
+Default: `0`.
+Couchbase Server sets this from the bucket's xref:rest-api:rest-bucket-create.adoc#historyretentionbytes[`historyRetentionBytes`] setting.
+
+| `history_retention_seconds`
+| For a Magma bucket: how many seconds of change history the bucket aims to keep on disk.
+Default: `0`.
+Couchbase Server sets this from the bucket's xref:rest-api:rest-bucket-create.adoc#historyretentionseconds[`historyRetentionSeconds`] setting.
 
 | `item_compressor_chunk_duration`
 | Maximum time, in milliseconds, for which the item compressor task is run, before being paused, and then resumed according to the established `item_compressor_interval`.
 Default value is 20.
 
+| `item_compressor_interval`
+| How often the item compressor task should be run, in milliseconds.
+Default value is 250.
+
+| `magma_compacteddata_compression_algo`
+| For a Magma bucket: the compression algorithm for data blocks after compaction (cold data).
+One of `snappy`, `lz4`, `none`, `zstd`, or `zstd_1` to `zstd_22` (`zstd` at that compression level).
+Default: `lz4`.
+
+| `magma_data_compression_algo`
+| For a Magma bucket: the compression algorithm for the data blocks that store documents.
+One of `snappy`, `lz4`, `none`, `zstd`, or `zstd_1` to `zstd_22` (`zstd` at that compression level).
+Default: `lz4`.
+
+| `magma_enable_data_block_autotuning`
+| For a Magma bucket: enables (`true`) or disables (`false`) tuning the data block size to the compression ratio.
+Default: `false`.
+
+| `magma_enable_index_block_autotuning`
+| For a Magma bucket: enables (`true`) or disables (`false`) tuning the index block size to the compression ratio.
+Default: `false`.
+
+| `magma_index_compression_algo`
+| For a Magma bucket: the compression algorithm for the blocks that hold no documents, which are the index blocks.
+One of `snappy`, `lz4`, `none`, `zstd`, or `zstd_1` to `zstd_22` (`zstd` at that compression level).
+Default: `lz4`.
+
+| `max_size`
+| Maximum memory, in bytes, used by the bucket.
+Couchbase Server sets this from the bucket's xref:rest-api:rest-bucket-create.adoc#ramQuota[`ramQuota`] setting.
+
+| `max_ttl`
+| Maximum time to live, in seconds, applied to every new or touched document.
+Range: `0` to `2147483647`.
+`0` turns it off, and the expiry the client gives applies.
+Default: `0`.
+Couchbase Server sets this from the bucket's xref:rest-api:rest-bucket-create.adoc#maxttl[`maxTTL`] setting.
+
+| `mem_used_merge_threshold_percent`
+| The percentage used to compute when a per-CPU memory counter is added to the bucket's memory-used total: that percentage of `max_size`, divided by the number of CPUs.
+Range: `0` to `100`.
+Default: `0.5`.
+
 | `min_compression_ratio`
 | Minimum allowed ratio of each item's uncompressed form to its compressed form.
 If the actual ratio is less than this value, the item is stored in uncompressed form.
 Default value is 1.2.
-|===
 
-NOTE: *%* You must use the percentage sign in order to set the value by percentage.
+| `monitor_task_interval`
+| How often the monitor task runs, in seconds.
+Minimum: `1`.
+Default: `1`.
+
+| `mutation_mem_ratio`
+| Ratio of the bucket quota the bucket can use before clients receive temporary out-of-memory errors for mutations.
+Range: `0.0` to `1.0`.
+Default: `0.93`.
+
+| `retain_erroneous_tombstones`
+| Whether compaction keeps (`true`) or discards (`false`) erroneous tombstones: tombstones with invalid metadata, such as a delete time of 0.
+Default: `true`.
+
+| `seqno_persistence_timeout`
+| Time, in seconds, after which a pending sequence-number persistence request fails with a temporary failure.
+Range: `0` to `30`.
+Default: `30`.
+
+| `timing_log`
+| Path to log detailed timing stats.
+`off` stops the log.
+
+| `xattr_enabled`
+| Enables (`true`) or disables (`false`) extended attributes (XATTRs) for the bucket.
+Default: `true`.
+|===
 
 == Examples
 
@@ -183,16 +327,16 @@ set alog_task_time to 23
 
 *Examples for setting the out-of-memory error message*
 
-In this example, the threshold is reduced to 65% of RAM.
+In this example, the threshold is reduced to 65% of the bucket quota.
 
 ----
 cbepctl 10.5.2.117:11210 -b foo-bucket -u Administrator -p password \
-set flush_param mutation_mem_threshold 65%
+set flush_param mutation_mem_ratio 0.65
 ----
 
-The following example response shows the RAM threshold set to 65%.
+The following example response shows the threshold set to 65%.
 
 ----
-setting param: mutation_mem_threshold 65
-set mutation_mem_threshold to 65
+setting param: mutation_mem_ratio 0.65
+set mutation_mem_ratio to 0.65
 ----
