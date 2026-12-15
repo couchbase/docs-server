@@ -53,13 +53,21 @@ If the bucket-name is provided, only data for this bucket is backed up.
 If the bucket specified by the name does not exist, repository-creation fails.
 If no bucket-name is provided, data for all buckets on the cluster is backed up.
 
+* `enable_users`.
+Optionally, whether users and user groups are included in the backups made in the repository.
+The value is a Boolean.
+If `true`, every backup in the repository includes the cluster's users and user groups.
+The default is `false`.
+To restore the users and user groups, see xref:rest-api:backup-restore-data.adoc[Restore Data].
+
 Syntactically therefore, a filesystem-based `repository-definition` that specifies an individual bucket, is as follows:
 
 ----
 {
   "plan": <existing-plan>,
   "archive": <path-to-storage-location>,
-  "bucket_name": <individual-bucket-name>
+  "bucket_name": <individual-bucket-name>,
+  "enable_users": < true | false >
 }
 ----
 
@@ -97,11 +105,76 @@ If provided, this overrides the default endpoint used for the cloud provider.
 * `cloud_force_path_style`.
 When provided, and using S3 or S3 compatible storages, this enforces the _old_ S3 path style.
 
+[#encryption-parameters]
+=== Encryption Parameters
+
+To create an encrypted repository, specify `encryption_key_url`.
+The Backup Service then encrypts the backups in the repository, and protects the encryption key with a key held in an external Key Management Service (KMS).
+The Backup Service uses these settings for every later task on the repository, including restores.
+If `encryption_key_url` is not specified, the repository is not encrypted, and the other parameters in this section are ignored.
+
+For how to set up each KMS, the format of its key URL, and the credentials it takes, see xref:backup-restore:cbbackupmgr-encryption.adoc[cbbackupmgr-encryption].
+
+* `encryption_key_url`.
+The URL of the key in the KMS.
+The URL must start with one of `awskms://`, `gcpkms://`, `azurekeyvault://`, `hashivault://`, or `hashivaults://`.
+
+* `km_auth_type`.
+How the Backup Service authenticates with the KMS.
+This is required when `encryption_key_url` is specified.
+The value must be one of the following:
+
+** `environment`: the credentials are taken from the environment of each node that runs the Backup Service.
+No other authentication parameter is needed.
+For the environment variables each KMS reads, see xref:backup-restore:cbbackupmgr-encryption.adoc[cbbackupmgr-encryption].
+
+** `file`: the credentials are read from a file on each node that runs the Backup Service.
+Specify the file with `km_access_file_path`.
+
+** `credentials`: the credentials are given in the request, or are a credential set the Backup Service already stores.
+Specify at least one of `km_credential_name`, `km_credentials_id`, and `km_credentials_key`.
+
+* `km_access_file_path`.
+The path to the file that contains the KMS credentials.
+This is required when `km_auth_type` is `file`.
+
+* `km_credentials_id`.
+The ID used to connect to the KMS.
+For AWS KMS, this is the access key ID.
+For Azure Key Vault, it's the client ID.
+Used when `km_auth_type` is `credentials`.
+
+* `km_credentials_key`.
+The secret used to connect to the KMS.
+For AWS KMS, this is the secret access key.
+For Azure Key Vault, it's the client secret.
+Used when `km_auth_type` is `credentials`.
+
+* `km_credential_name`.
+The name of a credential set that the Backup Service already stores, to be used instead of `km_credentials_id` and `km_credentials_key`.
+Used when `km_auth_type` is `credentials`.
+If no credential set has this name, repository-creation fails.
++
+When a repository is created with `km_credentials_id` or `km_credentials_key`, the Backup Service stores the values as a credential set with a generated name.
+The second example in <<examples>> shows how to find that name and reuse the credential set.
+
+* `km_tenant_id`.
+The tenant ID, for Azure Key Vault.
+Used when `km_auth_type` is `credentials`.
+
+* `km_region`.
+The region of the key.
+This is required for AWS KMS.
+
+* `km_endpoint`.
+If provided, this overrides the default endpoint used for the KMS.
+
 [#responses]
 == Responses
 
 Successful repository-creation returns `200 OK`; with the message, `The repository was created`.
 If the repository is incorrectly specified, `400` is returned; with the message, `The request body is invalid`.
+If the encryption parameters are incorrectly specified, `400` is returned with the message `Invalid encryption options`, and the reason in `extras`.
 If the specified plan is not located, `404` is returned; with the message, `The plan could not be found`.
 If an internal error causes the call the fail, `500` is returned; with the message `Failed to create repository due to internal error`.
 
@@ -118,6 +191,50 @@ Its plan is to be the default, system-provided plan, `_hourly_backups`; and the 
 ----
 curl -v -X POST http://127.0.0.1:8097/api/v1/cluster/self/repository/active/testRepo \
 -u Administrator:password -d '{"plan":"_hourly_backups","archive":"/Users/user/Documents/archives/testRepo","bucket_name":"travel-sample"}'
+----
+
+If successful, the call returns `200 OK`.
+
+The following call creates an encrypted repository named `encryptedRepo`, with a key in AWS KMS.
+The Backup Service authenticates with AWS KMS using the access key ID and secret access key given in the call.
+
+----
+curl -v -X POST http://127.0.0.1:8097/api/v1/cluster/self/repository/active/encryptedRepo \
+-u Administrator:password \
+-d '{"plan":"_hourly_backups",
+     "archive":"/Users/user/Documents/archives/encryptedRepo",
+     "encryption_key_url":"awskms://alias/<key-alias>",
+     "km_auth_type":"credentials",
+     "km_credentials_id":"<access-key-id>",
+     "km_credentials_key":"<secret-access-key>",
+     "km_region":"us-east-1"}'
+----
+
+If successful, the call returns `200 OK`.
+The Backup Service stores the access key ID and secret access key as a credential set.
+To find the name of the credential set, get the repository's details with xref:rest-api:backup-get-repository-info.adoc[Get Information on Active Repositories].
+For an encrypted repository, the details include an `encryption_opts` object, and its `creds_name` field is the name of the credential set:
+
+----
+"encryption_opts": {
+  "key_url": "awskms://alias/<key-alias>",
+  "auth_type": "credentials",
+  "region": "us-east-1",
+  "creds_name": "<creds-name>"
+}
+----
+
+The following call creates a second encrypted repository, `encryptedRepo2`, that uses the same credential set.
+
+----
+curl -v -X POST http://127.0.0.1:8097/api/v1/cluster/self/repository/active/encryptedRepo2 \
+-u Administrator:password \
+-d '{"plan":"_hourly_backups",
+     "archive":"/Users/user/Documents/archives/encryptedRepo2",
+     "encryption_key_url":"awskms://alias/<key-alias>",
+     "km_auth_type":"credentials",
+     "km_credential_name":"<creds-name>",
+     "km_region":"us-east-1"}'
 ----
 
 If successful, the call returns `200 OK`.
