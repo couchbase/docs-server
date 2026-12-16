@@ -20,10 +20,15 @@ The size of the change history can be specified both in _seconds_ and in _bytes_
 If either or both are configured, change history is _on_:
 
 * The number of _seconds_ establishes a time window, extending from the present into the past.
-Changes recorded prior to the earliest point specified by the current time window are removed.
+Magma keeps at least this period of changes, unless the byte limit applies first.
+Magma removes older changes one on-disk file at a time, during later flushes and compactions, so changes from before the time window can stay on disk for some time.
+The time window does not limit the size of the change history on disk.
 
-* The number of _bytes_ establishes a physical size for the change history.
+* The number of _bytes_ establishes a physical size for the change history, and is an upper limit on the disk space it uses.
 If this size is exceeded, records are removed, starting with the earliest changes.
+
+To keep a period of changes and also cap the disk space the change history uses, specify both.
+Magma removes changes when either limit applies, so the byte limit can remove changes that are still inside the time window.
 
 The minimum size for the change history is _2 GiB_ (which would be specified as `2147483648`).
 The maximum is _1.8 PiB_ (which would be specified as `18446744073709551615`).
@@ -33,6 +38,30 @@ If the default value of zero is retained for both seconds and bytes, the recordi
 
 Note that the change history is created _per bucket_, and is replicated in accordance with the number of intra-cluster replicas defined for the bucket.
 Therefore, if two replicas are configured, and the specified maximum size is 2 GiB, the total size used for the change history across the cluster becomes 6 GiB.
+
+[#change-history-and-dcp-clients]
+=== Change History and DCP Clients
+
+Services and connectors read document changes from the Data Service over the xref:learn:clusters-and-availability/intra-cluster-replication.adoc#database-change-protocol[Database Change Protocol (DCP)].
+A DCP client receives the full change history only if it requests it when it connects.
+To request the change history, a client sets the DCP control `change_streams` to `true` on the connection, before it opens any streams.
+If the bucket does not use Magma storage, the Data Service returns a `not_supported` status for this control.
+
+What a client receives from a collection with change history on depends on whether it makes this request:
+
+* A client that requests the change history receives every version of each document that the change history holds.
+For changes older than the oldest change in the change history, it receives the latest version of each document.
+
+* A client that does not request the change history receives the latest version of each document when the Data Service reads the changes from disk.
+When the Data Service streams the changes from memory, the client can receive several versions of the same document.
+
+Clients that request the change history include:
+
+* The xref:kafka-connector::index.adoc[Kafka Connector], version 4.1.11 and later.
+* Intra-cluster replication, so that replicas keep the same change history as the active vBuckets.
+
+Clients that do not request the change history include the Index Service, the Eventing Service, and XDCR.
+They can receive several versions of a document from memory, and receive the latest version from disk.
 
 == Change-History Management
 
@@ -93,6 +122,27 @@ See the xref:cli:cbstats/cbstats-collections.adoc[collections] and xref:cli:cbst
 
 To access the change history and examine its contents, use the xref:kafka-connector::index.adoc[Kafka Connector].
 Note that this provides the _only_ way in which the change history can be accessed.
+
+The following example shows the change history of a single document, as the Kafka Connector publishes it.
+In a collection with change history on, a document with the key `order::1001` is created, and then updated twice.
+The Kafka source connector (version 4.1.11 or later), configured with the xref:kafka-connector::quickstart.adoc#rawjsonwithmetadatasourcehandler[`RawJsonWithMetadataSourceHandler`], publishes a record for each version of the document, in the order in which the changes were made:
+
+[source,json]
+----
+{"event": "mutation", "key": "order::1001", "bySeqno": 2041, "revSeqno": 1, "content": {"item": "lamp", "status": "placed"}}
+{"event": "mutation", "key": "order::1001", "bySeqno": 2045, "revSeqno": 2, "content": {"item": "lamp", "status": "paid"}}
+{"event": "mutation", "key": "order::1001", "bySeqno": 2050, "revSeqno": 3, "content": {"item": "lamp", "status": "shipped"}}
+----
+
+Each record holds the whole document, as it was after that change, in its `content` field.
+The `revSeqno` field is the document's revision number, which is 1 when the document is created and rises with each change.
+The `bySeqno` field is the sequence number of the change within its vBucket.
+The records are abbreviated: each record also has the fields `bucket`, `partition`, `vBucketUuid`, `cas`, `expiration`, `flags`, and `lockTime`.
+The `bySeqno` values in your own records differ from the ones shown.
+
+If a change is removed from the change history before the connector reads it, the change can be deduplicated.
+The connector then publishes the latest version of the document, and not the earlier versions.
+For details, see xref:kafka-connector::delivery-guarantees.adoc#source-delivery[Delivery Guarantees].
 
 === Change-History Statistics
 

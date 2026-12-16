@@ -263,6 +263,49 @@ TCP: out of memory -- consider tuning tcp_mem
 To prevent or resolve these issues, you may need to adjust the `tcp_mem` settings.
 See xref:install:tcp_mem_settings.adoc[] for more information.
 
+[#direct-memory-reclaim]
+== High Latency from Direct Memory Reclaim
+
+When a node runs low on free memory and the Data Service allocates memory quickly, the Linux kernel can make the Data Service free pages itself.
+The kernel calls this direct reclaim.
+On hosts with a large amount of RAM, each reclaim can take tens or hundreds of milliseconds, which adds directly to operation latency.
+It's most likely on nodes that host Magma buckets with a low resident ratio.
+
+Direct reclaim is the likely cause when you see all of the following on a node:
+
+* High CPU use in kernel mode.
+* Higher read latency.
+* A rising allocation stall count.
+You can see the count in the `allocstall` lines of `/proc/vmstat`, or in the xref:metrics-reference:ns-server-metrics.adoc#sys_allocstall[`sys_allocstall`] metric.
+
+To make direct reclaim less likely, raise the kernel parameter `vm.min_free_kbytes`.
+The kernel's background reclaim process, `kswapd`, then starts freeing memory earlier and keeps at least that much memory free.
+The best value depends on your workload and memory pressure.
+The value is in kilobytes: start with `524288`, which is 512{nbsp}MB, and adjust it while you watch the allocation stall count.
+
+. Check the current value:
++
+[source,console]
+----
+cat /proc/sys/vm/min_free_kbytes
+----
+
+. Set the new value on the running system:
++
+[source,console]
+----
+sudo sysctl -w vm.min_free_kbytes=524288
+----
+
+. Add the following line to `/etc/sysctl.conf`, so that the value persists after a restart:
++
+[source,ini]
+----
+vm.min_free_kbytes = 524288
+----
+
+Make this setting part of the process that builds your Couchbase Server nodes, so that new nodes get it too.
+
 == Severe Performance Degradation on Linux Hosts
 
 * Sudden, severe throughput reduction and/or latency spikes on specific Linux hosts.

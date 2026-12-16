@@ -19,6 +19,9 @@ If a bucket is not specified, the command applies to the default bucket or retur
 
 IMPORTANT: Changes to the cluster configuration using `cbepctl` are not persisted over a cluster restart.
 
+NOTE: The default values of the `cbepctl` parameters suit most workloads.
+Change them only when Couchbase Support advises you to.
+
 The tool is found in the following locations:
 
 [cols="1,3"]
@@ -63,8 +66,19 @@ Use the following commands to manage persistence:
 | Wait until queues are drained
 
 | `set [type] [param] [value]`
-| Set `checkpoint_param` and `flush_param` command types.
+| Set a parameter of the type `checkpoint_param`, `flush_param`, `dcp_param`, `vbucket_param`, or `config_param`.
 This changes how or when persistence occurs.
+See xref:cli:cbepctl/set-checkpoint_param.adoc[set checkpoint_param], xref:cli:cbepctl/set-flush_param.adoc[set flush_param], and <<set-dcp-param>>.
+A `vbucket_param` set with `set` applies to vBucket 0: to choose the vBucket, use `set_vbucket_param`.
+`config_param` accepts a parameter of any of the other 4 types.
+
+| `set_vbucket_param [param] [vbucket-id] [value]`
+| Set a parameter on a single vBucket.
+See <<set-vbucket-param>>.
+
+| `compact [vbucket-id] [purgeBeforeTs] [purgeBeforeSeq] [dropDeletes]`
+| Start compaction on a single vBucket.
+See <<compact>>.
 |===
 
 == Options
@@ -95,3 +109,119 @@ Default: the bucket name.
 | `-S`
 | Reads the password from stdin.
 |===
+
+If you give neither `-p` nor `-S`, `cbepctl` reads the password from the `CB_PASSWORD` environment variable.
+This keeps the password off the command line.
+
+[#set-dcp-param]
+== set dcp_param
+
+The command `set dcp_param` changes how the Data Service handles Database Change Protocol (DCP) connections for the bucket.
+
+----
+cbepctl [host]:11210 -b [bucket-name] -u [administrator-name] -p [administrator-password] set dcp_param [parameter] [value]
+----
+
+.set dcp_param options
+[cols="50,73"]
+|===
+| Option | Description
+
+| `dcp_idle_timeout`
+| The maximum time, in seconds, between DCP messages before the connection is disconnected.
+Default: `360`.
+
+| `dcp_consumer_buffer_ratio`
+| The ratio of the bucket quota that all DCP consumers together can allocate for buffered messages.
+Range: `0.0` to `0.2`.
+Default: `0.05`.
+
+| `dcp_backfill_byte_limit`
+| The maximum number of bytes a DCP producer connection can backfill into memory before the backfill pauses.
+Default: `20971520` (20{nbsp}MiB).
+|===
+
+For example, to set the DCP idle timeout to 600 seconds:
+
+----
+cbepctl 10.5.2.117:11210 -b foo-bucket -u Administrator -p password \
+set dcp_param dcp_idle_timeout 600
+----
+
+[#set-vbucket-param]
+== set_vbucket_param
+
+The command `set_vbucket_param` sets a parameter on a single vBucket.
+It takes the parameter `max_cas`, which changes the vBucket's maximum CAS value.
+
+----
+cbepctl [host]:11210 -b [bucket-name] -u [administrator-name] -p [administrator-password] set_vbucket_param max_cas [vbucket-id] [new-value]
+----
+
+Give the vBucket ID and the new value as decimal integers.
+`cbepctl` reads the new value as an unsigned 64-bit integer.
+
+For example, to set the maximum CAS value of vBucket 512:
+
+----
+cbepctl 10.5.2.117:11210 -b foo-bucket -u Administrator -p password \
+set_vbucket_param max_cas 512 1639231885000000000
+----
+
+[#compact]
+== compact
+
+The command `compact` starts compaction on a single vBucket.
+
+----
+cbepctl [host]:11210 -b [bucket-name] -u [administrator-name] -p [administrator-password] compact [vbucket-id] [purgeBeforeTs] [purgeBeforeSeq] [dropDeletes]
+----
+
+It takes 4 arguments, in this order:
+
+.compact arguments
+[cols="50,73"]
+|===
+| Argument | Description
+
+| `vbucket-id`
+| The ID of the vBucket to compact.
+
+| `purgeBeforeTs`
+| A Unix epoch timestamp.
+Compaction discards every deleted item whose delete time is earlier than this value.
+
+| `purgeBeforeSeq`
+| A sequence number.
+Compaction purges every deleted item whose sequence number is lower than this value.
+Compaction uses this value only when it's not `0`.
+
+| `dropDeletes`
+| When not `0`, compaction discards every persisted delete.
+|===
+
+The following examples all compact vBucket 512.
+
+To drop all deletes:
+
+----
+cbepctl 10.5.2.117:11210 -b foo-bucket -u Administrator -p password compact 512 0 0 1
+----
+
+To purge every deleted item from before December 11, 2021, 14:11:25 Coordinated Universal Time (UTC):
+
+----
+cbepctl 10.5.2.117:11210 -b foo-bucket -u Administrator -p password compact 512 1639231885 0 0
+----
+
+To purge every deleted item with a sequence number lower than 1000:
+
+----
+cbepctl 10.5.2.117:11210 -b foo-bucket -u Administrator -p password compact 512 0 1000 0
+----
+
+When compaction starts, `cbepctl` returns:
+
+----
+compaction started on vbucket 512
+----
