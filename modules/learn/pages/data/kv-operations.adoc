@@ -1,0 +1,205 @@
+= Key-Value Operations
+:page-topic-type: concept
+:description: pass:q[Key-value operations create, read, update, and delete documents by key, without a query. They can also lock a document, set when it expires, or read a copy of it from a replica.]
+
+[abstract]
+{description}
+
+Your application runs key-value (KV) operations through a Couchbase SDK.
+The SDK works out which node holds the document and sends the request straight to the xref:learn:services-and-indexes/services/data-service.adoc[Data Service] on that node.
+
+[#when-to-use-kv-operations]
+== When to Use Key-Value Operations
+
+Use KV operations when you know the key of the document that you want to work with.
+They're the most direct way to read or write a single document, because they do not need an index or a query plan.
+
+Choose a different operation or service in the following cases:
+
+* If you want to read or change part of a large JSON document, use a xref:learn:data/sub-document-operations.adoc[Sub-Document operation].
+* If you do not know the keys, use a xref:learn:data/kv-range-scan.adoc[KV range scan] for occasional work, or a {sqlpp} query with an index for frequent work.
+* If you want to find documents by their contents, or to join or aggregate them, use a {sqlpp} query.
+* If you want to change several documents together, so that either all of the changes happen or none of them do, use a xref:learn:data/transactions.adoc[transaction].
+
+[#crud-operations]
+== Create, Read, Update, and Delete
+
+The following operations work on a whole document.
+They differ in what they do when the key already exists:
+
+[cols="1,2,2"]
+|====
+|Operation |If the Document Exists |If the Document Does Not Exist
+
+|Insert
+|Fails with a document exists error.
+|Creates the document.
+
+|Upsert
+|Replaces the document.
+|Creates the document.
+
+|Replace
+|Replaces the document.
+|Fails with a document not found error.
+
+|Get
+|Returns the document and its CAS value.
+|Fails with a document not found error.
+
+|Remove
+|Deletes the document.
+|Fails with a document not found error.
+|====
+
+To check for a document without reading its contents, use the exists operation.
+
+Each operation on a single document is atomic.
+Other clients see the document as it was before the change or after it, and never partly changed.
+
+[#cas]
+== Prevent Lost Updates
+
+If 2 clients read a document, change it, and write it back, the second write can overwrite the first.
+You can prevent this with optimistic locking or pessimistic locking.
+
+[#optimistic-locking]
+=== Optimistic Locking with CAS
+
+Every document has a Compare and Swap (CAS) value, which changes each time the document or its expiration changes.
+To use it for optimistic locking:
+
+. Get the document, and keep the CAS value that comes with it.
+. Change the document in your application.
+. Replace the document, and pass the CAS value.
+
+If another client changed the document after you read it, the CAS values do not match and the replace fails.
+Get the document again, apply your change to the new version, and retry.
+
+You can also pass a CAS value when you remove a document.
+
+Use optimistic locking in most cases, because it does not make other clients wait.
+
+[#pessimistic-locking]
+=== Pessimistic Locking
+
+The get and lock operation returns a document and locks it, so that other clients cannot change it.
+Use it when a conflict is likely and the work is expensive to repeat.
+
+You set how long the lock lasts, up to 30 seconds.
+If you ask for longer, the Data Service uses its default of 15 seconds.
+
+While the document is locked:
+
+* Other clients can still read it.
+* Other clients cannot change it, set its expiration, or lock it.
+The SDK retries these requests, and they fail if the document is still locked when they time out.
+* You can write to it with the CAS value that the lock returned.
+That write also releases the lock.
+
+To release the lock without changing the document, use the unlock operation with the same CAS value.
+If you do neither, the lock ends when its time runs out.
+
+[#expiration-and-touch]
+== Set When a Document Expires
+
+You can set an expiration when you create or change a document.
+Couchbase Server removes the document after that time.
+
+If you upsert or replace a document without an expiration, the Data Service clears the existing expiration.
+If the bucket or collection has a default expiration, the Data Service applies that instead.
+To keep the existing expiration, set the preserve expiry option.
+
+Increment, decrement, append, and prepend operations keep the existing expiration.
+
+To change the expiration without sending the document again, use the touch operation.
+To read the document at the same time, use get and touch.
+For example, you can extend a user's session each time you read it.
+
+A bucket or collection can also set a default and a maximum expiration.
+For more information, see xref:learn:data/expiration.adoc[].
+
+[#counters]
+== Update Counters
+
+A counter is a document whose whole value is a non-negative integer.
+The increment and decrement operations change the value and return the result in a single step, so several clients can update the same counter without a CAS value.
+
+Consider the following when you use counters:
+
+* If the counter does not exist, the operation can create it with an initial value that you set.
+The first operation stores and returns the initial value, without adding or subtracting anything.
+* A decrement stops at 0.
+* An increment past 18,446,744,073,709,551,615 starts again from 0.
+* The operation fails if the document contains anything other than a non-negative integer.
+
+To count something inside a larger JSON document, use a xref:learn:data/sub-document-operations.adoc#counter-operations[Sub-Document counter].
+
+[#append-and-prepend]
+== Append and Prepend
+
+The append and prepend operations add bytes to the end or the start of an existing document.
+Use them for binary documents, or for text such as a log.
+
+These operations do not read the document's structure, so adding bytes to a JSON document can make it invalid.
+To add an element to an array in a JSON document, use a xref:learn:data/sub-document-operations.adoc#array-operations[Sub-Document array operation].
+
+[#kv-durability]
+== Choose When a Write Succeeds
+
+Unless you or the bucket set a durability level, a write succeeds when the node that holds the active copy of the document has the change in memory.
+Couchbase Server then replicates the change and, in a Couchbase bucket, writes it to disk.
+
+To reduce the risk of losing a change when a node fails, set a durability level on the write.
+The bucket needs 1 or 2 replicas.
+The write then succeeds after a majority of the copies have the change, in memory or on disk depending on the level.
+For more information, see xref:learn:data/durability.adoc[].
+
+[#replica-reads]
+== Read from Replicas
+
+A get operation reads the active copy of a document from the node that holds it.
+If that node is unavailable, the operation times out.
+
+If the bucket has xref:learn:clusters-and-availability/intra-cluster-replication.adoc[replicas], your application can read a replica instead:
+
+Get any replica:: The SDK asks for the active copy and every replica, and returns the first copy to arrive.
+Use it as a fallback when a get operation times out, until failover makes a replica active.
+
+Get all replicas:: The SDK returns every copy that it can reach, and tells you which copy is active.
+Use it to compare the copies.
+
+A replica can be behind the active copy, because replication happens after the write.
+Use replica reads when an older version of a document is better than no document.
+Before you change a document that you read from a replica, get the active copy.
+
+A replica read sends more requests than a get operation, so use get for normal reads.
+
+[#kv-roles]
+== Required Roles
+
+Grant your application the roles that it needs on the collection:
+
+* xref:learn:security/roles.adoc#data-reader[Data Reader] for get, exists, get and lock, unlock, and replica reads.
+* xref:learn:security/roles.adoc#data-writer[Data Writer] for insert, upsert, replace, remove, touch, append, and prepend.
+* Both roles for get and touch, increment, and decrement.
+
+[#see-also]
+== See Also
+
+* To run these operations from your application, see the guide for your SDK:
+xref:c-sdk:howtos:kv-operations.adoc[C],
+xref:dotnet-sdk:howtos:kv-operations.adoc[.NET],
+xref:cxx-sdk:howtos:kv-operations.adoc[{cpp}],
+xref:go-sdk:howtos:kv-operations.adoc[Go],
+xref:java-sdk:howtos:kv-operations.adoc[Java],
+xref:kotlin-sdk:howtos:kv-operations.adoc[Kotlin],
+xref:nodejs-sdk:howtos:kv-operations.adoc[Node.js],
+xref:php-sdk:howtos:kv-operations.adoc[PHP],
+xref:python-sdk:howtos:kv-operations.adoc[Python],
+xref:ruby-sdk:howtos:kv-operations.adoc[Ruby],
+xref:rust-sdk:howtos:kv-operations.adoc[Rust], or
+xref:scala-sdk:howtos:kv-operations.adoc[Scala].
+* For more information about the parts of a document, see xref:learn:data/data.adoc[].
+* For more information about key and document sizes, see xref:learn:clusters-and-availability/size-limitations.adoc[].
+* For more information about how Couchbase Server distributes documents across nodes, see xref:learn:buckets-memory-and-storage/vbuckets.adoc[].
