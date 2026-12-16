@@ -25,7 +25,7 @@ A bucket that stays within its reservation is never throttled.
 By default, a bucket has no reservation.
 
 Hard limit::
-The most units per second a bucket can consume.
+The maximum units per second a bucket can consume.
 A bucket that reaches its hard limit is always throttled.
 By default, a bucket has no hard limit.
 
@@ -125,23 +125,27 @@ If a bucket is throttled for long enough, requests can reach the client's timeou
 Set reservations and hard limits from measured throughput, as described in <<choose-node-capacity>>, so that normal traffic stays within them.
 
 [#xdcr-backup-sync-gateway]
-== XDCR, Backup, and Sync Gateway
+== Other Services, XDCR, Backup, and Sync Gateway
 
 Bucket rate limiting applies to every client of a bucket, including:
 
+* Other Couchbase Server services that work on the bucket: Query, Index (through projector DCP streams), Search, Eventing, and Analytics.
 * XDCR replications to and from the bucket.
 * Backups and restores with `cbbackupmgr`.
 * Sync Gateway.
 
-Their reads and writes consume the bucket's units in the same way as an application's.
-Plan for XDCR and backups in either of these ways:
+Their reads and writes consume the bucket's units in the same way as an application's, and they can be throttled.
+Throttling a bucket can make its indexes fall behind, which slows queries that use `request_plus` scan consistency.
+It can also delay Eventing functions and updates to Search indexes.
 
-* Leave part of the node capacity unreserved, so that XDCR and backups can use the free capacity without reducing any bucket's reservation.
+Plan for these services in either of these ways:
+
+* Leave part of the node capacity unreserved, so that they can use the free capacity without reducing any bucket's reservation.
 * Include their throughput in the reservation of each bucket they work on.
 
 Bucket rate limiting is not recommended for buckets that serve Sync Gateway.
 
-Only Couchbase Server's own internal processes are exempt from bucket rate limiting.
+Only the Cluster Manager (`ns_server`) is exempt from bucket rate limiting, so replica replication within the cluster and rebalance are not throttled.
 
 [#choose-node-capacity]
 == Choosing a Node Capacity
@@ -157,7 +161,7 @@ That sum is a starting value for node capacity.
 You can also create a single bucket on a test cluster that matches production, and increase its workload until latency degrades.
 The unit rate just before that point is the node's capacity.
 
-Leave some capacity unreserved for XDCR, backups, and bursts.
+Leave some capacity unreserved for other services, XDCR, backups, and bursts.
 
 Node capacity is a cluster-wide setting.
 If your Data Service nodes are not all the same size, you can xref:manage:manage-buckets/configure-bucket-rate-limiting.adoc#set-node-capacity-one-node[set a different capacity for a node].
@@ -180,15 +184,12 @@ As a rate, its read throughput in units per second.
 As a rate, its write throughput in units per second.
 
 | `kv_throttle_count_total`
-| Requests delayed because the bucket was over its limit.
+| The number of times requests, DCP streams, or range scans were held back because the bucket was over its limit.
 A rising count means the bucket is being throttled.
 
 | `kv_throttle_duration_seconds`
-| A histogram of how long throttled requests waited, in seconds.
-This is the latency that throttling adds.
-
-| `kv_reject_count_total`
-| Requests rejected rather than delayed.
+| A histogram of how long the Data Service held throttled requests, in seconds.
+It does not include time that requests wait in the TCP buffer before the Data Service reads them.
 
 | `kv_throttle_reserved`
 | The bucket's current reservation, in units per second.
