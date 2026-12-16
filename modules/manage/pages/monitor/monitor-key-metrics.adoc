@@ -1,0 +1,285 @@
+= Key Metrics to Monitor
+:page-topic-type: guide
+:description: The metrics that show whether a Couchbase Server service or component is healthy, what to watch for, and what to do when a metric changes.
+
+[abstract]
+{description}
+
+Add these metrics to your dashboards and alert rules first.
+For every metric a service provides, see the xref:metrics-reference:metrics-reference.adoc[Metrics Reference].
+
+[#read-the-metrics]
+== Read the Metrics
+
+You can read these metrics in the following ways:
+
+* Chart the ones the *Dashboard* of Couchbase Web Console offers.
+See xref:manage:manage-statistics/manage-statistics.adoc[Manage Statistics].
+* Query them with the xref:rest-api:rest-statistics.adoc[Statistics REST API].
+* Collect them with your own Prometheus server.
+See xref:manage:monitor/set-up-prometheus-for-monitoring.adoc[].
+
+Many metrics are counters: running totals that each node reports for itself.
+Watch how much a counter increases over a time window, such as 5 minutes, rather than its total.
+The Prometheus `increase()` and `rate()` functions do this.
+A gauge, such as a backlog, reports a current value: watch its level and its trend.
+
+[#eventing-service]
+== Eventing Service
+
+In a healthy Eventing Service, each function's backlog returns to near zero between bursts of mutations.
+Its failure and timeout counters stay flat.
+
+Each Eventing metric has a `functionName` label.
+For a function in the global scope, the label is the function's name.
+For a function in a scoped namespace, the label is `<bucket>/<scope>/<name>`.
+
+On the Web Console *Dashboard*, the *Failed Function Invocations* chart sums most of the failure counters in the following table.
+Use the individual metrics to find which kind of failure is increasing.
+
+[cols="2,3,2,4"]
+|===
+| Metric | What it shows | Watch for | What to do
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_dcp_backlog[`eventing_dcp_backlog`]
+| Events, such as mutations and deletions, the function has not processed yet.
+A gauge.
+| A backlog that keeps growing.
+| Check the timeout and failure metrics in this table first.
+Then increase the function's *Workers* setting (see xref:eventing:eventing-Terminologies.adoc#function-settings[Eventing Function Settings] and xref:eventing:troubleshooting-best-practices.adoc[What Happens When More Workers Are Allocated for a Function?]), or add Eventing nodes.
+Check the resident ratio of the function's source and Eventing Storage keyspaces.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_timeout_count[`eventing_timeout_count`]
+| Handler runs that exceeded the function's script timeout.
+Charted as *Eventing Timeouts*.
+| Any increase.
+| Measure how long the handler takes to run, then raise the script timeout.
+See xref:eventing:troubleshooting-best-practices.adoc[In the Cluster, I Notice a Sharp Increase in the Timeout Statistics] in Eventing Troubleshooting and Best Practices.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_on_update_failure[`eventing_on_update_failure`],
+xref:metrics-reference:eventing-service-metrics.adoc#eventing_on_delete_failure[`eventing_on_delete_failure`]
+| `OnUpdate` and `OnDelete` calls that threw an exception.
+| Any increase.
+| Read the function's xref:eventing:eventing-debugging-and-diagnosability.adoc#application-logs[application log], which records the first occurrence of each exception.
+Add `try`-`catch` blocks to the handler.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_bucket_op_exception_count[`eventing_bucket_op_exception_count`]
+| Key-Value exceptions in handler code, such as `LCB_ETMPFAIL`.
+| Any increase.
+| Raise the resident ratio of the source and destination collections: increase the bucket's memory quota, or add Data Service resources.
+Do not retry the operation inside the handler.
+See xref:eventing:troubleshooting-best-practices.adoc[Eventing Worked Fine When Application Was First Deployed But Now I Am Getting LCB_ETMPFAIL Failures] in Eventing Troubleshooting and Best Practices.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_n1ql_op_exception_count[`eventing_n1ql_op_exception_count`]
+| {sqlpp} statements in handler code that raised an exception.
+| Any increase.
+| Read the function's xref:eventing:eventing-debugging-and-diagnosability.adoc#application-logs[application log].
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_timer_create_failure[`eventing_timer_create_failure`],
+xref:metrics-reference:eventing-service-metrics.adoc#eventing_timer_callback_failure[`eventing_timer_callback_failure`]
+| Timers the handler could not create, and timer callbacks that threw an exception.
+| Any increase.
+| Read the function's xref:eventing:eventing-debugging-and-diagnosability.adoc#application-logs[application log].
+If xref:metrics-reference:eventing-service-metrics.adoc#eventing_timer_context_size_exception_counter[`eventing_timer_context_size_exception_counter`] is also increasing, the timer contexts exceed the size limit: make them smaller.
+
+| `eventing_checkpoint_failure_count`
+| Failed checkpoint writes to the Eventing Storage keyspace.
+| Any increase.
+| Keep the Eventing Storage keyspace in a Couchbase bucket that's 100% memory resident.
+See xref:eventing:eventing-Terminologies.adoc#eventing-storage[Eventing Storage].
+
+| `kv_vb_perc_mem_resident_ratio`, with `state="active"`, for the bucket that holds the Eventing Storage keyspace
+| The share of the bucket's active items held in memory.
+`1` means 100% memory resident.
+| Any value below `1`.
+| Increase that bucket's memory quota.
+
+| `eventing_worker_spawn_counter`
+| Eventing worker processes started for the function.
+When a worker process stops, Eventing starts it again and this counter increases.
+| An increase while the function stays deployed, with no deploy, pause, resume, settings change or rebalance.
+| Check the Eventing xref:eventing:eventing-debugging-and-diagnosability.adoc#system-log[system log], `eventing.log`.
+If it happens again, contact Couchbase Support.
+|===
+
+For every metric the Eventing Service provides, see xref:metrics-reference:eventing-service-metrics.adoc[Eventing Service Metrics].
+
+[#search-service]
+== Search Service
+
+In a healthy Search Service, memory use stays well under the Search Service memory quota.
+Each index's count of mutations remaining to index returns to near zero between bursts of changes.
+Its error, timeout and rejection counters stay flat.
+
+Per-index Search metrics have `bucket`, `scope`, `collection` and `index` labels.
+Node-level Search metrics have no index labels.
+
+[cols="2,3,2,4"]
+|===
+| Metric | What it shows | Watch for | What to do
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_pct_used_ram[`fts_pct_used_ram`]
+| Search memory use as a percentage of the Search Service memory quota, per node.
+*Search Total RAM Used* charts the same use in bytes.
+| Above 70% for an hour, as a starting point.
+| Raise the Search Service memory quota (see xref:manage:manage-settings/general-settings.adoc#memory-quotas[Memory Quotas]), or add Search nodes and rebalance.
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_rejected_by_herder[`fts_total_queries_rejected_by_herder`],
+xref:metrics-reference:search-service-metrics.adoc#fts_tot_queryreject_on_memquota[`fts_tot_queryreject_on_memquota`]
+| Queries the Search Service rejected because the memory they would need is more than its memory quota allows, per node.
+`fts_total_queries_rejected_by_herder` is charted as *Search Queries Rejected*.
+`fts_tot_queryreject_on_memquota` counts every query rejected for memory, including some that the chart does not count.
+| Any increase.
+| Raise the Search Service memory quota, or add Search nodes and rebalance.
+Reduce the number of results each query requests, with the `size` and `from` properties (see xref:search:search-request-params.adoc[Search Request JSON Properties]).
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_curr_batches_blocked_by_herder[`fts_curr_batches_blocked_by_herder`]
+| Indexing batches waiting for memory before the Search Service indexes them, per node.
+Indexing waits until memory is available.
+Charted as *DCP batches blocked by FTS throttler*.
+| Above `0` for more than a few minutes.
+| Raise the Search Service memory quota, or add Search nodes and rebalance.
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_num_mutations_to_index[`fts_num_mutations_to_index`]
+| Changes the index has not processed yet.
+A gauge.
+Charted as *Search Mutations Remaining*.
+| A value that keeps growing.
+| Check `fts_curr_batches_blocked_by_herder` first.
+Then add Search nodes and rebalance, or increase the index's `indexPartitions` (see xref:search:search-index-params.adoc#planparams[planParams Object]).
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_error[`fts_total_queries_error`]
+| Queries against the index that returned an error, timeouts included.
+Charted as *Search Query Error Rate*.
+| Any increase.
+| Use the node-level counters
+xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_bad_request_error[`fts_total_queries_bad_request_error`],
+xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_consistency_error[`fts_total_queries_consistency_error`],
+xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_max_result_window_exceeded_error[`fts_total_queries_max_result_window_exceeded_error`],
+xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_partial_results_error[`fts_total_queries_partial_results_error`] and
+xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_search_in_context_error[`fts_total_queries_search_in_context_error`]
+to find which kind of error is increasing.
+Then read the Search Service log, `fts.log` (see xref:manage:manage-logging/manage-logging.adoc#log-file-listing[Log File Listing]).
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_timeout[`fts_total_queries_timeout`]
+| Queries against the index that ran longer than their timeout.
+Charted as *Search Query Timeout Rate*.
+| Any increase.
+| Increase the index's `indexPartitions` (see xref:search:search-index-params.adoc#planparams[planParams Object]).
+If the queries need more time, raise the request's `timeout` (see the `ctl` object in xref:search:search-request-params.adoc#ctl[Search Request JSON Properties]).
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_total_queries_slow[`fts_total_queries_slow`]
+| Queries against the index that ran longer than the slow query threshold, 5 seconds by default (see xref:fts:fts-advanced-settings-slowQueryLogTimeout.adoc[slowQueryLogTimeout]).
+Charted as *Search Slow Queries*.
+| A rising count.
+| Read the slow query entries in the Search Service log, `fts.log`.
+To see the queries running now, use xref:fts-rest-query:index.adoc#api-query[View Active Node Queries].
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_avg_queries_latency[`fts_avg_queries_latency`]
+| Average query time for the index, in milliseconds.
+Charted as *Search Query Latency*.
+| A rise above your usual level.
+| Check the slow queries for the index.
+If every index slows down, check `fts_pct_used_ram` and the rejected query counters in this table.
+
+| xref:metrics-reference:search-service-metrics.adoc#fts_num_pindexes_actual[`fts_num_pindexes_actual`],
+xref:metrics-reference:search-service-metrics.adoc#fts_num_pindexes_target[`fts_num_pindexes_target`]
+| Index partitions built, replicas included, and index partitions expected.
+Charted as *Search Partitions* and *Search Partitions Expected*.
+| Fewer partitions built than expected, outside a rebalance or an index build.
+| Rebalance the cluster.
+See xref:manage:manage-nodes/add-node-and-rebalance.adoc[Add a Node and Rebalance].
+|===
+
+For every metric the Search Service provides, see xref:metrics-reference:search-service-metrics.adoc[Search Service Metrics].
+
+[#magma-storage]
+== Magma Storage
+
+In a healthy Magma bucket, the bucket's memory quota on each node is at least 1% of the Magma data that node holds.
+The disk write queue drains between bursts of writes, fragmentation holds near the bucket's Magma fragmentation threshold, and the disk read and write failure counters stay flat.
+
+Each metric in this section has a `bucket` label, and each node reports its own value.
+The `kv_ep_magma_` metrics are reported for Magma buckets.
+The other metrics in the table are reported for every Couchbase bucket.
+
+[cols="2,3,2,4"]
+|===
+| Metric | What it shows | Watch for | What to do
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_max_size[`kv_ep_max_size`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_logical_data_size_bytes[`kv_ep_magma_logical_data_size_bytes`]
+| The bucket's memory quota on the node, and the size of the Magma data the node holds for the bucket, change history included.
+Divide the first by the second for the bucket's memory-to-data ratio.
+| A ratio below `0.01`, Magma's minimum memory-to-data ratio of 1%.
+| Increase the bucket's memory quota, or add Data Service nodes and rebalance.
+See xref:learn:buckets-memory-and-storage/storage-engines.adoc#storage-engine-magma[Magma].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_index_resident_ratio_ratio[`kv_ep_magma_index_resident_ratio_ratio`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_block_cache_hits[`kv_ep_magma_block_cache_hits`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_block_cache_misses[`kv_ep_magma_block_cache_misses`]
+| The share of Magma's key and sequence indexes held in memory.
+Higher is better.
+The hits and misses are running totals of reads that found, or did not find, their blocks in Magma's block cache.
+For the cache hit ratio, divide the `rate()` of the hits by the `rate()` of the hits plus the misses.
+| Either ratio falling while *Background Fetch Time* rises.
+| Increase the bucket's memory quota, so that Magma can hold more of its index blocks in memory.
+
+| xref:metrics-reference:data-service-metrics.adoc#kv_bg_wait_seconds[`kv_bg_wait_seconds`],
+xref:metrics-reference:data-service-metrics.adoc#kv_ep_bg_fetched[`kv_ep_bg_fetched`]
+| How long reads of items that are not in memory wait to be fetched from disk, as a histogram.
+Charted as the average, *Background Fetch Time*: the `rate()` of `kv_bg_wait_seconds_sum` divided by the `rate()` of `kv_bg_wait_seconds_count`.
+`kv_ep_bg_fetched` counts the items read from disk, charted as *Disk Read Rate*.
+| An average wait that rises above your usual level.
+| Check the disk latency on the node.
+Consider setting *Reader Thread Settings* to *Disk i/o optimized* (see xref:manage:manage-settings/general-settings.adoc#data-settings[Data Settings]).
+This setting applies to every bucket on each node.
+If the node's kernel CPU use is also high, see xref:manage:troubleshoot/common-errors.adoc#direct-memory-reclaim[High Latency from Direct Memory Reclaim].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_pending_disk_ops_max_time_seconds[`kv_ep_pending_disk_ops_max_time_seconds`]
+| The longest time a disk read or write that's still running has taken on the node, in seconds.
+The `type` label is `read` or `write`.
+| Seconds rather than milliseconds, or a value that keeps rising.
+| Check the disk's health, and check the operating system log for I/O errors.
+Auto-failover can fail over a node whose data disk stops responding.
+See xref:learn:clusters-and-availability/automatic-failover.adoc#failover-on-data-disk-non-responsiveness[Data Disk non-responsiveness].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_queue_size[`kv_ep_queue_size`],
+xref:metrics-reference:data-service-metrics.adoc#kv_ep_flusher_todo[`kv_ep_flusher_todo`]
+| Items waiting to be written to disk, and items being written now.
+Charted as their sum, *Disk Write Queue*.
+| A queue that keeps growing instead of draining after a burst of writes.
+| Check the disk's write throughput.
+Consider setting *Writer Thread Settings* to *Disk i/o optimized* (see xref:manage:manage-settings/general-settings.adoc#data-settings[Data Settings]).
+To balance the threads that write data against the threads that compact it, see xref:learn:buckets-memory-and-storage/storage-settings.adoc#magma-flushing-and-compaction-threads[Magma Flushing and Compaction Threads], and contact Couchbase Support before you change them.
+
+| xref:metrics-reference:data-service-metrics.adoc#kv_ep_data_write_failed[`kv_ep_data_write_failed`],
+xref:metrics-reference:data-service-metrics.adoc#kv_ep_data_read_failed[`kv_ep_data_read_failed`]
+| Failed disk writes, from commits and compactions, and failed disk reads.
+Running totals, charted as *Disk Write Failures* and *Disk Read Failures*.
+| Any increase.
+| Check the node's free disk space, the permissions on the bucket's data path, and the disk's health.
+Read the Data Service log, `memcached.log` (see xref:manage:manage-logging/manage-logging.adoc#log-file-listing[Log Files]).
+Auto-failover can fail over a node with disk read and write errors.
+See xref:learn:clusters-and-availability/automatic-failover.adoc[Automatic Failover].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_fragmentation_ratio[`kv_ep_magma_fragmentation_ratio`]
+| The share of the bucket's disk space on the node that holds stale data, change history excluded, from `0` to `1`.
+Compaction holds fragmentation near the bucket's Magma fragmentation threshold, not at `0`.
+For Magma buckets, charted as *Docs Fragmentation*.
+| A value that stays above the threshold, 50% by default, for hours.
+| Check the node's CPU use and disk throughput while `kv_magma_compactions` increases.
+For write-heavy buckets, keep the default threshold.
+See xref:manage:manage-settings/configure-compact-settings.adoc[Auto-Compaction] and xref:learn:buckets-memory-and-storage/storage-settings.adoc#magma-flushing-and-compaction-threads[Magma Flushing and Compaction Threads].
+
+| xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_total_disk_usage_bytes[`kv_ep_magma_total_disk_usage_bytes`],
+xref:metrics-reference:data-service-metrics-2.adoc#kv_ep_magma_history_logical_disk_size_bytes[`kv_ep_magma_history_logical_disk_size_bytes`]
+| The disk space the bucket uses on the node, and the part of it that holds change history.
+The first is charted as *Data Total Disk Size*.
+| Disk use that grows faster than the data, or change history close to the retention size you set.
+| Check fragmentation first.
+If change history is on, reduce its retention size or time.
+See xref:learn:data/change-history.adoc[Change History].
+|===
+
+For every metric the Data Service provides, see xref:metrics-reference:data-service-metrics.adoc[Data Service Metrics] and its xref:metrics-reference:data-service-metrics-2.adoc[page 2].

@@ -1,0 +1,310 @@
+= Use Cloud Storage for Backups
+:description: Store the Backup Service's backups in AWS S3, Azure Blob Storage, Google Cloud Storage, or S3-compatible storage.
+:page-toclevels: 3
+
+[abstract]
+{description}
+
+A cloud repository stores its backups in a cloud bucket instead of on a filesystem.
+Each node running the Backup Service connects to the bucket, and uses a local staging directory for temporary data.
+
+[#cloud-repository-support]
+== Plan for a Cloud Repository
+
+You can back up, restore, prune, archive, and import cloud repositories in the same way as filesystem repositories.
+Merges run in filesystem repositories only: in a cloud repository, the Backup Service skips the Merge tasks in a plan.
+
+To control how many backups a cloud repository keeps:
+
+* Use a plan that runs regular full backups and prunes expired backups, such as the default plans `+_daily_full_backups_with_incrementals+` and `+_weekly_full_backups_with_incrementals+`.
+See xref:manage:manage-backup-and-restore/back-up-data.adoc#default-plans[Default Plans].
+
+* Set a retention period when you create the repository, so that its backups expire.
+
+[#prerequisites]
+== Prerequisites
+
+* You must have the xref:learn:security/roles.adoc#full-admin[Full Admin] or xref:learn:security/roles.adoc#backup-full-admin[Backup Full Admin] role.
+
+* At least 1 node in the cluster must run the Backup Service.
+See xref:manage:manage-backup-and-restore/manage-backup-and-restore.adoc#node-configuration[Assign and Run the Backup Service].
+
+* You must have a bucket, or a container in Azure, for the backups.
+For Azure, use a storage account without the hierarchical namespace of Azure Data Lake Storage Gen2.
+
+* You must have credentials with the permissions in <<cloud-permissions>>.
+
+* Every node running the Backup Service must be able to connect to the cloud storage.
+
+* Every node running the Backup Service must have a <<staging-directory,local staging directory>>.
+
+[#cloud-permissions]
+=== Cloud Permissions
+
+Give the Backup Service the following access to the bucket or container:
+
+[cols="1,3"]
+|===
+| Provider | Required Access
+
+| *AWS*
+a| An Identity and Access Management (IAM) policy with the following actions:
+
+* On the bucket: `s3:ListBucket`
+* On the objects in the bucket: `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload`, and `s3:ListMultipartUploadParts`
+
+| *Azure*
+| The `Storage Blob Data Contributor` or `Storage Blob Data Owner` role.
+
+| *Google Cloud Platform (GCP)*
+| The `Storage Object Admin` role.
+|===
+
+[#staging-directory]
+=== Local Staging Directory
+
+The Backup Service stores temporary data in the staging directory during each task.
+Choose a directory that:
+
+* Has the same absolute path on every node running the Backup Service.
+
+* Is on the node's own disk, not on a shared filesystem such as Network File System (NFS).
+
+* Is outside the node's Couchbase Server data directory, and outside any backup archive.
+
+* Couchbase Server can read and write.
+If the directory does not exist, the Backup Service creates it when it has permission to.
+
+* Has free space for about 10% of the data you back up, with a minimum of 50{nbsp}GB.
+To calculate the space from the number and size of your document keys, see xref:backup-restore:cbbackupmgr-cloud.adoc#DISK_REQUIREMENTS[Disk Requirements].
+
+The Backup Service creates a separate folder in the staging directory for each repository, so you can use the same staging directory for several repositories.
+
+[#use-cloud-storage]
+== Create a Cloud Repository
+
+. If your storage is in Google Cloud and you want to authenticate with an ID and key, <<google-cloud-credentials,get your Google Cloud credentials>>.
+
+. Follow the steps in xref:manage:manage-backup-and-restore/back-up-data.adoc#schedule-backups[Create a Repository] until you reach the *Storage Location* list.
+
+. In the *Storage Location* list, select *Cloud*.
+
+. In the *Local Staging Directory* field, enter the absolute path of the <<staging-directory,local staging directory>>.
+
+. In the *Storage Provider* list, select your provider:
++
+--
+* *AWS*: AWS S3 or S3-compatible storage.
+* *Azure*: Azure Blob Storage.
+* *GCP*: Google Cloud Storage.
+--
+
+. In the *Cloud Bucket* field, enter the name of the bucket or container.
+
+. (Optional) In the *Path Prefix (Optional)* field, enter the path for the backups in the bucket.
+For example, `backups/cluster1`.
+To store the backups at the top level of the bucket, leave this field empty.
+
+. In the *Cloud Authentication Type* list, select 1 of the following:
++
+--
+* *ID and key*: The Backup Service uses credentials that you enter.
+Complete the fields in <<id-and-key>>.
+* *Instance metadata service*: The Backup Service uses the identity of the virtual machine that it runs on.
+See <<instance-metadata>>.
+--
+
+. If your provider is AWS, enter the bucket's region in the *Region* field.
+For example, `us-east-1`.
+
+. (Optional) To use S3-compatible storage or a custom endpoint, complete the fields in <<advanced-cloud-options>>.
+
+. Complete the remaining steps in xref:manage:manage-backup-and-restore/back-up-data.adoc#schedule-backups[Create a Repository].
+
+When you click btn:[Add], the Backup Service checks the staging directory and the bucket from every node that runs it.
+Each node must find or create the staging directory, and read and write a file in the bucket.
+If a check fails, the dialog shows the reason.
+
+[#id-and-key]
+=== Credentials for ID and Key
+
+Enter the following values for your provider:
+
+[cols="1,2,2,2"]
+|===
+| Provider | Credential ID | Credential Secret Key | Refresh Token
+
+| *AWS*
+| The https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html[access key^] ID.
+| The secret access key.
+| Not used.
+
+| *Azure*
+| The storage account name.
+| A https://learn.microsoft.com/en-us/azure/storage/common/storage-account-keys-manage[storage account key^].
+| Not used.
+
+| *GCP*
+| The OAuth client ID.
+| The OAuth client secret.
+| The refresh token.
+See <<google-cloud-credentials>>.
+|===
+
+[#advanced-cloud-options]
+=== Advanced Cloud Options
+
+Expand *Advanced cloud options* to set the following fields:
+
+Endpoint::
+The URL to use instead of your provider's default endpoint.
+Enter the endpoint of your S3-compatible storage, or a custom endpoint for your provider.
+For example, `\https://s3.example.com`.
+
+S3 Force path style::
+Select this option if your S3-compatible storage requires path-style URLs, which have the bucket name in the path.
+See https://docs.aws.amazon.com/AmazonS3/latest/userguide/VirtualHosting.html[Virtual hosting of general purpose buckets^] in the AWS documentation.
+
+[#instance-metadata]
+== Use the Instance Metadata Service
+
+When your nodes run on virtual machines in your provider's cloud, the Backup Service can get its credentials from the provider's instance metadata service.
+Use this option to avoid storing cloud credentials in Couchbase Server.
+
+. Give every virtual machine (VM) that runs the Backup Service an identity with the access in <<cloud-permissions>>:
++
+--
+* *AWS*: Attach an IAM role to the Amazon EC2 instance.
+See https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html[IAM roles for Amazon EC2^].
+
+* *Azure*: Enable a https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/how-to-configure-managed-identities[managed identity^] on the VM, then https://learn.microsoft.com/en-us/azure/storage/blobs/assign-azure-role-data-access[assign it the role^] for the storage account or container.
+
+* *GCP*: Attach a service account to the VM, and give it the role for the bucket.
+Make sure that the access scopes of the VM include read and write access to Cloud Storage.
+If you select *Set access for each API*, set *Storage* to *Read Write*.
+See https://docs.cloud.google.com/compute/docs/instances/change-service-account[Change the attached service account^].
+--
+
+. When you <<use-cloud-storage,create the repository>>, select *Instance metadata service* in the *Cloud Authentication Type* list.
+
+. If your provider is Azure, do 1 of the following:
++
+--
+* In the *Storage Account* field, enter the name of the storage account.
+* Leave *Storage Account* empty, and enter a custom endpoint in the *Endpoint* field under *Advanced cloud options*.
+--
+
+[#google-cloud-credentials]
+== Get Google Cloud Credentials
+
+To use *ID and key* with Google Cloud Storage, you need an OAuth client ID, a client secret, and a refresh token.
+Use a Google Account that has the `Storage Object Admin` role for the bucket.
+The Backup Service accesses the bucket as this account.
+
+[#retrieve-client-id-and-client-secret]
+=== Get the Client ID and Client Secret
+
+. In the Google Cloud console, configure the OAuth consent screen for your project.
+For the audience, do 1 of the following:
++
+--
+* If your account belongs to a Google Cloud organization, choose *Internal*.
+If your organization limits the Google Cloud session length, ask your administrator to exempt the OAuth client's application, so that the refresh token keeps working.
+See https://knowledge.workspace.google.com/admin/security/set-session-length-for-google-cloud-services[Set session length for Google Cloud services^].
+* Otherwise, choose *External* and set the publishing status to *In production*.
+With the *Testing* status, Google expires the refresh token after 7 days.
+--
++
+See https://support.google.com/cloud/answer/15549945[Manage App Audience^] in the Google Cloud documentation.
+
+. Create an OAuth client with the *Desktop app* application type.
+See https://support.google.com/cloud/answer/15549257[Manage OAuth Clients^] in the Google Cloud documentation.
+
+. [[get-client-secret-key]]Save the client ID and the client secret when Google shows them.
+Google shows the full client secret when you create the client.
++
+If you download the client's JSON file, the values are in the `client_id` and `client_secret` fields:
++
+[source,json]
+----
+{
+  "installed": {
+    "client_id": "<client_id>",
+    "project_id": "<project_id>",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+    "token_uri": "https://oauth2.googleapis.com/token",
+    "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+    "client_secret": "<client_secret>",
+    "redirect_uris": ["http://localhost"]
+  }
+}
+----
+
+[#retrieve-oauth-credentials]
+=== Get an Authorization Code
+
+. In a Bash shell, run the following commands to print an authorization URL.
+Replace `<client_id>` with your client ID:
++
+[source,bash]
+----
+CLIENT_ID="<client_id>"
+SCOPE="https://www.googleapis.com/auth/devstorage.read_write"
+echo "https://accounts.google.com/o/oauth2/v2/auth?client_id=$CLIENT_ID&response_type=code&scope=$SCOPE&access_type=offline&prompt=consent&redirect_uri=http://localhost:12345"
+----
+
+. Open the URL in a browser, sign in, and allow access to Cloud Storage.
++
+Google redirects the browser to an address that starts with `\http://localhost:12345`.
+The browser shows a connection error, because no server runs at this address.
+
+. In the browser's address bar, copy the value of the `code` parameter: the text after `code=` and before the next `&`.
+If the value contains `%2F`, replace it with `/`.
+
+[#generate-refresh-token]
+=== Get the Refresh Token
+
+You can use an authorization code 1 time, and it expires soon after Google creates it.
+
+. [[get-refresh-token]]In a Bash shell, run the following commands.
+Replace the placeholders with your client ID, client secret, and authorization code:
++
+[source,bash]
+----
+CLIENT_ID="<client_id>"
+CLIENT_SECRET="<client_secret>"
+AUTH_CODE="<authorization_code>"
+curl -s -X POST https://oauth2.googleapis.com/token \
+  --data-urlencode "client_id=$CLIENT_ID" \
+  --data-urlencode "client_secret=$CLIENT_SECRET" \
+  --data-urlencode "code=$AUTH_CODE" \
+  --data-urlencode "redirect_uri=http://localhost:12345" \
+  --data-urlencode "grant_type=authorization_code"
+----
++
+The response contains the refresh token:
++
+[source,json]
+----
+{
+  "access_token": "xxxxxxxxxxxxxxxxxxxx",
+  "expires_in": 3599,
+  "refresh_token": "xxxxxxxxxxxxxxxxxxxx",
+  "scope": "https://www.googleapis.com/auth/devstorage.read_write",
+  "token_type": "Bearer"
+}
+----
+
+. Copy the value of `refresh_token`, and store it securely.
+
+. <<use-cloud-storage,Create the repository>> with the client ID in the *Credential ID* field, the client secret in the *Credential Secret Key* field, and the refresh token in the *Refresh Token* field.
+
+For the reasons that Google can revoke or expire a refresh token, see https://developers.google.com/identity/protocols/oauth2#expiration[Refresh token expiration^] in the Google documentation.
+
+[#next-steps]
+== Next Steps
+
+* xref:manage:manage-backup-and-restore/back-up-data.adoc#run-an-immediate-backup[Run an Immediate Backup]
+* xref:manage:manage-backup-and-restore/restore-data.adoc[Restore Data]
+* xref:manage:manage-backup-and-restore/maintain-backups.adoc#backup-retention[Retain Backups]
+* To create a cloud repository with the REST API, see xref:rest-api:backup-create-repository.adoc[Create a Repository].
