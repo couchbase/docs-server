@@ -14,6 +14,11 @@ Then, the cluster is brought back online, and application-access to it is restor
 The page provides step-by-step instructions for upgrading an offline _multi-node_ cluster.
 
 The procedure is presented in three stages, below.
+To upgrade nodes that run in Docker containers, including a single-node cluster, see xref:install:upgrade-cluster-offline.adoc#upgrade-docker-containers[Upgrade Nodes That Run in Docker Containers].
+
+NOTE: Running this procedure in reverse does not downgrade a cluster.
+Before you upgrade, decide how you would return to the earlier version of Couchbase Server.
+See xref:install:upgrade.adoc#plan-downgrade[Plan for a Downgrade].
 
 [#prepare-the-cluster]
 == Stage One: Prepare the Cluster
@@ -54,11 +59,22 @@ cbbackupmgr backup --archive ${ABS_PATH_TO_ARCHIVE} --repo ${REPO_NAME} --cluste
 Here, the `CLUSTER_ADDRESS` is the IP address or domain name of the cluster.
 The `--full-backup` flag ensures that the backup is indeed a _full_ backup.
 +
-For the equivalent procedure as performed by the Backup Service, see xref:manage:manage-backup-and-restore/manage-backup-and-restore.adoc#run-an-immediate-backup[Run an Immediate Backup].
+For the equivalent procedure as performed by the Backup Service, see xref:manage:manage-backup-and-restore/back-up-data.adoc#run-an-immediate-backup[Run an Immediate Backup].
 
 . Disable auto-failover (to prevent auto-failover from occuring when individual nodes stop communicating with the rest of the cluster, during their upgrade).
 Disablement is performed by means of Couchbase-Server xref:manage:manage-settings/general-settings.adoc[General Settings], using the UI, the CLI, or the REST API.
 Disablement needs to be performed only once, on one node.
++
+Before you disable auto-failover, record its current settings, so that you can restore them in xref:install:upgrade-cluster-offline.adoc#bring-the-cluster-back-online[Stage Three].
+For example, to retrieve the settings by means of the REST API, enter a command of the following form:
++
+[source,bash]
+----
+curl -X GET http://${NODE_HOSTNAME}:8091/settings/autoFailover -u ${USERNAME}:${PASSWORD}
+----
++
+The response includes the `timeout` and the other auto-failover settings in force.
+For details, see xref:rest-api:rest-cluster-autofailover-settings.adoc[Retrieving Auto-Failover Settings].
 +
 For example, to disable auto-failover by means of the CLI, enter a command of the following form:
 +
@@ -71,7 +87,10 @@ couchbase-cli setting-autofailover -c ${NODE_HOSTNAME} -u ${USERNAME} -p ${PASSW
 == Stage Two: Upgrade Each Individual Node
 
 Each individual node must now be upgraded in turn.
-Therefore, for each node, proceed as follows:
+Therefore, for each node, follow the steps for its operating system.
+
+[#upgrade-each-individual-node-linux]
+=== On Linux
 
 . Stop the `couchbase-server.service` service, on the first node that is to be upgraded.
 Enter the following command:
@@ -231,7 +250,68 @@ apt-mark hold couchbase-server
 --
 ====
 
-. Repeat all prior steps in this section, xref:install:upgrade-cluster-offline.adoc#upgrade-each-individual-node[Upgrade Each Individual Node], for every other node in the cluster.
+. Repeat all prior steps in this section, xref:install:upgrade-cluster-offline.adoc#upgrade-each-individual-node-linux[On Linux], for every other node in the cluster.
+
+[#upgrade-each-individual-node-windows]
+=== On Windows
+
+Run the following steps on each node, from a command prompt opened with *Run as administrator*.
+The steps use the default install folder, `C:\Program Files\Couchbase\Server`.
+If Couchbase Server is installed in a different folder, use that folder's path instead.
+
+. Stop the `CouchbaseServer` service, on the first node to upgrade.
+Enter the following command:
++
+[source,console]
+----
+net stop CouchbaseServer
+----
++
+For other ways to stop the service, see xref:install:startup-shutdown.adoc#start-stop-windows[Start and Stop Couchbase Server on Windows].
+
+. Manually back up the node's configuration files.
+These files reside in `C:\Program Files\Couchbase\Server\var\lib\couchbase\config`.
+Include the node's domain name or IP address in the path to the backup location, to ensure accurate recovery.
+Ideally, the backup location is on a separate machine.
++
+Enter a command such as the following:
++
+[source,console,subs=+quotes]
+----
+xcopy "C:\Program Files\Couchbase\Server\var\lib\couchbase\config" "[.var]_safe-location_\config-[.var]_node-ip_" /E /I
+----
+
+. Run the installer package (`.msi`) for the new version of Couchbase Server.
+Do not uninstall the earlier version first: the installer upgrades it in place.
+Use the installation wizard, as described in xref:install:install-package-windows.adoc[Install Couchbase Server on Windows], or enter the following command:
++
+[source,console,subs=+quotes]
+----
+start /wait msiexec /i [.var]_package-name_.msi /qn
+----
++
+If Couchbase Server is installed in a folder other than the default, you must specify that same folder, so that the installer keeps the node's data: select it in the wizard, or add `INSTALLDIR=` followed by the folder's path to the command.
++
+The installer removes the earlier version, installs the new version, and keeps the node's data, configuration, and logs.
+It then starts the `CouchbaseServer` service.
+
+. Check that the `CouchbaseServer` service is running.
+Enter the following command:
++
+[source,console]
+----
+sc query CouchbaseServer
+----
++
+The output shows `STATE` as `RUNNING`.
+If the service is not running, start it with the following command:
++
+[source,console]
+----
+net start CouchbaseServer
+----
+
+. Repeat all prior steps in this section, xref:install:upgrade-cluster-offline.adoc#upgrade-each-individual-node-windows[On Windows], for every other node in the cluster.
 
 [#bring-the-cluster-back-online]
 == Stage Three: Bring the Cluster Back Online
@@ -265,6 +345,77 @@ ep_warmup_state:                 done
 Note that _Ephemeral_ buckets do not require warmup.
 If an Ephemeral bucket is specified in this command, an error is returned.
 
+. Re-enable auto-failover, with the settings you recorded in xref:install:upgrade-cluster-offline.adoc#prepare-the-cluster[Stage One].
+Re-enablement is performed by means of Couchbase-Server xref:manage:manage-settings/general-settings.adoc[General Settings], using the UI, the CLI, or the REST API.
+Re-enable it on a single node: the setting applies to the whole cluster.
++
+For example, to re-enable auto-failover with a timeout of 120 seconds by means of the CLI, enter a command of the following form:
++
+[source,bash]
+----
+couchbase-cli setting-autofailover -c ${NODE_HOSTNAME} -u ${USERNAME} -p ${PASSWORD} --enable-auto-failover 1 --auto-failover-timeout 120
+----
++
+When you enable auto-failover, `--auto-failover-timeout` is required: specify the timeout you recorded.
+Disabling auto-failover also disabled auto-failover on Data Service disk issues and on Data Service disk non-responsiveness.
+If either was enabled before the upgrade, specify its options in the same command, with the values you recorded.
+For the options, see xref:cli:cbcli/couchbase-cli-setting-autofailover.adoc[setting-autofailover].
++
+If successful, the command returns the following output:
++
+[source,bash]
+----
+SUCCESS: Auto-failover settings modified
+----
+
 . Following warmup, bring the cluster back online, restarting applications.
 
 This concludes the upgrade process for the offline, multi-node cluster.
+
+[#upgrade-docker-containers]
+== Upgrade Nodes That Run in Docker Containers
+
+To upgrade a node that runs in a Docker container, replace its container with a container of the new version that uses the same volume.
+When the new container starts, Couchbase Server upgrades the node's configuration that it finds on the volume.
+You can use this procedure to upgrade a single-node cluster.
+
+Before you start, check that each node meets these conditions:
+
+* The node runs Couchbase Server 7.2 or later, and can be upgraded directly to the new version.
+See xref:install:upgrade.adoc#supported-upgrade-paths[Upgrade Paths].
+
+* The container's `/opt/couchbase/var` directory is mounted from a host directory or a named volume: for example, with `-v ~/couchbase:/opt/couchbase/var`.
+This directory holds the node's configuration and, by default, its data.
+
+* If the node has a data, index, Analytics, or Eventing path outside `/opt/couchbase/var`, that path is also mounted from a host directory or a named volume.
+
+* The new container can use the same network address as the old container: the same host with `--net=host`, or the same network, hostname, and IP address options.
+The volume stores the node's name.
+
+Proceed as follows:
+
+. Prepare the cluster, as described in xref:install:upgrade-cluster-offline.adoc#prepare-the-cluster[Stage One: Prepare the Cluster].
+
+. On the first node, stop and remove the container.
+The host directory or named volume, with the node's data, remains.
+For example, for a container named `db`:
++
+[source,console]
+----
+docker stop db
+docker rm db
+----
+
+. Start a container of the new version, with the same volume, network, and port options as the old container.
+For example, for a container that you started as described in xref:install:getting-started-docker.adoc#multi-node-cluster-many-hosts[Each Container on Its Own Host]:
++
+[source,console]
+----
+docker run -d --name db -v ~/couchbase:/opt/couchbase/var --net=host couchbase/server:${NEW_VERSION}
+----
++
+Here, `NEW_VERSION` is the image tag of the version to upgrade to.
+
+. Repeat steps 2 and 3 for every other node in the cluster.
+
+. Bring the cluster back online, as described in xref:install:upgrade-cluster-offline.adoc#bring-the-cluster-back-online[Stage Three: Bring the Cluster Back Online].
