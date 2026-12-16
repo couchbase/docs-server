@@ -125,9 +125,9 @@ Couchbase Server replicates the collection tombstone as a single message (ordere
 This message notifies recipients that you dropped the collection.
 Each recipient is then responsible for purging anything it still contains from the dropped collection.
 
-The Metadata Purge Interval setting controls how often Couchbase Server purges tombstones of both kinds.
+The Metadata Purge Interval sets how long Couchbase Server keeps tombstones of both kinds before it can purge them.
 When Couchbase Server purges a tombstone, it removes it completely.
-The Metadata Purge Interval runs as part of auto-compaction.
+For Couchbase buckets, the purge runs as part of compaction.
 See xref:learn:buckets-memory-and-storage/storage.adoc#append-only-writes-and-auto-compaction[Append-Only Writes and Auto-Compaction] for more information.
 
 For more information, see xref:data/expiration.adoc#post-expiration-purging[Post-Expiration Purging] in xref:data/expiration.adoc[Expiration].
@@ -172,9 +172,27 @@ When you set a data disk usage limit, Couchbase Server starts alerting you when 
 For example, if you set the limit of 80%, Couchbase Server alerts you when the filesystem reaches 70% full.
 This threshold overrides the `maxDataDiskUsedPerc` alert limit.
 
-When the filesystem reaches the disk use limit, the Data Service stops writing to the Data Service storage path.
-Any attempts to write to the Data Service storage path results in an `EBucketDiskSpace` error. 
-To re-enable writes, reduce the disk use on the filesystem to be less than the limit you set.
+When the filesystem on any node running the Data Service reaches the disk use limit, the Data Service rejects writes to every bucket in the cluster.
+You can still read and delete documents.
+Operations that change a document's expiration, such as touch and get-and-touch, count as writes.
+To re-enable writes, reduce the disk use to less than the limit on every node that has reached it.
+
+A rejected write returns the Data Service status `BUCKET_DISK_SPACE_TOO_LOW` (`0x38`, or 56 in decimal).
+Look for this name or code in the error details that your SDK reports.
+Outside a transaction, a {sqlpp} statement that inserts, upserts, or updates documents fails with error `12009`.
+The `reason` object in the error includes `BUCKET_DISK_SPACE_TOO_LOW`.
+
+To monitor whether any node has reached the limit, use the `cm_resource_limit_reached` metric with the label `resource="kv_disk_usage"`.
+When you enable the limit, each node running the Data Service reports this metric.
+Its value is `1` when the node has reached the limit, and `0` otherwise.
+For example, a node that has reached the limit reports a metric similar to the following:
+
+----
+cm_resource_limit_reached{resource="kv_disk_usage", severity="maximum"} 1
+----
+
+For a list of Cluster Manager metrics, see xref:metrics-reference:ns-server-metrics.adoc[Cluster Manager Metrics].
+To collect metrics with Prometheus, see xref:manage:monitor/set-up-prometheus-for-monitoring.adoc[].
 
 To learn how to set the disk usage limit using the Couchbase Server Web Console, see xref:manage:manage-settings/general-settings.adoc#data-settings[Data Settings].
 To set the limits using the REST API, see xref:rest-api:disk-usage-limits.adoc[].
@@ -216,7 +234,7 @@ For information about configuring auto-compaction with the command line, see xre
 You can also perform compaction manually on a specific bucket.
 For information about performing manual compaction with the command line, see xref:cli:cbcli/couchbase-cli-bucket-compact.adoc[bucket-compact].
 
-For all information about using the REST API for compaction, see the xref:rest-api:compaction-rest-api.adoc[Compaction API].
+For all information about using the REST API for compaction, see the xref:rest-api:rest-memory-and-storage.adoc[Memory and Storage API].
 
 [#storage-settings-ejection-policy]
 == Ejection Policy

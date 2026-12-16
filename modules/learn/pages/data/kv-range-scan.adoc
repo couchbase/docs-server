@@ -1,0 +1,141 @@
+= KV Range Scans
+:page-topic-type: concept
+:description: pass:q[A KV range scan reads documents from a collection when you do not know their keys. It returns the documents in a key range, the documents that share a key prefix, or a sample.]
+
+[abstract]
+{description}
+
+Key-value (KV) operations read and write documents by key, without a query.
+Your application runs a KV range scan through a Couchbase SDK.
+The scan reads from the xref:learn:services-and-indexes/services/data-service.adoc[Data Service] and does not need an index.
+
+[#range-scan-types]
+== Types of Range Scan
+
+Choose 1 of the following types for each scan:
+
+[cols="1,2,2"]
+|====
+|Type |What It Returns |Example Use
+
+|Range
+|The documents whose keys fall between a start key and an end key.
+You can include or exclude each of the 2 keys.
+Leave out both keys to scan the whole collection.
+|Export every document in a collection.
+
+|Prefix
+|The documents whose keys start with the same characters.
+|Get every document for 1 user, when the keys look like `alice::<uuid>`.
+
+|Sample
+|Up to the number of documents that you ask for, or the whole collection if it holds fewer.
+The scan stops when it has enough documents, so they can all come from a small part of the collection.
+|Look at the shape of the data in an unfamiliar collection.
+|====
+
+Each type can return full documents or only their keys.
+Ask for only the keys when you do not need the values, because the scan then sends less data.
+
+[#when-to-use-range-scans]
+== When to Use a Range Scan
+
+Use a range scan for occasional work that can wait for its results, such as an export, a cleanup job, or a check on a small collection.
+
+Use another method in the following cases:
+
+* If you know the keys, get the documents by key.
+* If your application runs many scans at the same time, or needs results quickly, use a {sqlpp} query with a primary index on the collection.
+* If you need to filter on anything other than the key, use a {sqlpp} query with an index on the fields that you filter on.
+
+The Query Service also uses range scans.
+When a query has no suitable index, the Query Service can run a xref:indexes:query-without-index.adoc#sequential-scans[sequential scan], which reads the collection with range scans.
+
+[#how-range-scans-run]
+== How a Range Scan Runs
+
+A collection's documents are spread across the bucket's xref:learn:buckets-memory-and-storage/vbuckets.adoc[vBuckets], so a range scan runs as a set of smaller scans:
+
+. The SDK scans the active vBuckets, 1 at a time or several at the same time, depending on its concurrency setting.
+. For each vBucket, the Data Service opens a snapshot of the data on disk.
+. The SDK requests the results from the snapshot in batches, until it reaches the end of the range.
+. The Data Service closes the snapshot, and the SDK continues with the remaining vBuckets.
+
+The scan of each vBucket can last up to 180 seconds.
+After that, the Data Service cancels it and releases the snapshot.
+This limit applies to each vBucket and not to the whole collection, so a scan of a large collection can run for longer than 180 seconds in total.
+
+[#range-scan-results]
+== What the Results Include
+
+Each vBucket's results come from the snapshot that the Data Service opens when the scan of that vBucket starts:
+
+Later changes:: The results do not include changes made to a vBucket after its snapshot opens.
+The snapshots open at different times, so the results as a whole do not show the collection at a single point in time.
+
+Recent writes:: The snapshot holds the data that is already on disk.
+A write that is still only in memory is not in the results.
+To make sure that a scan includes your own earlier writes, pass their mutation tokens to the scan.
+In the Java SDK, for example, use the `consistentWith` option.
+The scan then waits until those writes are on disk, or until it times out.
+
+Order:: The SDK combines the results from many vBuckets, so the documents do not arrive in key order.
+If the order matters, sort the results in your application.
+
+[#range-scan-requirements]
+== Requirements
+
+To run a range scan, you need the following:
+
+* Couchbase Server 7.6 or later on every node in the cluster.
+* A Couchbase bucket, with either storage engine.
+For an Ephemeral bucket, use a {sqlpp} query with an index.
+* A role that allows range scans on the collection.
+For an application, grant the xref:learn:security/roles.adoc#data-reader[Data Reader] role.
+
+The Full Admin role and the following roles also allow range scans:
+
+* xref:learn:security/roles.adoc#query-update[Query Update]
+* xref:learn:security/roles.adoc#query-delete[Query Delete]
+* xref:learn:security/roles.adoc#query-sequential-scan[Query Use Sequential Scans]
+* xref:learn:security/roles.adoc#data-backup-and-restore[Data Backup & Restore]
+* xref:learn:security/roles.adoc#sync-gateway[Sync Gateway]
+* xref:learn:security/roles.adoc#application-access[Application Access], which is deprecated
+
+Range scans read from active vBuckets and do not read from replicas.
+If a scan fails because a node is unavailable, run it again after the node's vBuckets are active on another node.
+
+[#range-scan-limits]
+== Limit on Open Scans
+
+Each node limits the number of range scans that can be open at the same time in a bucket.
+The limit increases with the bucket's memory quota, up to a maximum.
+
+Other work that reads a bucket's data from disk also counts toward this limit.
+Examples are rebalance, index builds, and Cross Data Center Replication (XDCR).
+When a node reaches the limit, it returns a busy status.
+The SDK waits and tries again, so the scan takes longer or reaches its timeout.
+
+If your scans are slow or time out, try the following:
+
+* Run fewer scans at the same time.
+* If you raised the concurrency setting of a scan, lower it so that the scan reads fewer vBuckets at the same time.
+* Run scans outside rebalances and other busy periods.
+
+[#see-also]
+== See Also
+
+* To run a range scan from your application, see the guide for your SDK:
+xref:dotnet-sdk:howtos:kv-operations.adoc#kv-range-scan[.NET],
+xref:cxx-sdk:howtos:kv-operations.adoc#kv-range-scan[{cpp}],
+xref:go-sdk:howtos:kv-operations.adoc#kv-range-scan[Go],
+xref:java-sdk:howtos:kv-operations.adoc#kv-range-scan[Java],
+xref:kotlin-sdk:howtos:kv-operations.adoc#kv-range-scan[Kotlin],
+xref:nodejs-sdk:howtos:kv-operations.adoc#kv-range-scan[Node.js],
+xref:php-sdk:howtos:kv-operations.adoc#kv-range-scan[PHP],
+xref:python-sdk:howtos:kv-operations.adoc#kv-range-scan[Python],
+xref:ruby-sdk:howtos:kv-operations.adoc#kv-range-scan[Ruby], or
+xref:scala-sdk:howtos:kv-operations.adoc#kv-range-scan[Scala].
+* For more information about keys, see xref:learn:data/data.adoc#keys[Keys].
+* For more information about bucket types, see xref:learn:buckets-memory-and-storage/buckets.adoc[].
+* For more information about {sqlpp} queries that run without an index, see xref:indexes:query-without-index.adoc[].
