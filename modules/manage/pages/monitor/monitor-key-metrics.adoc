@@ -1,0 +1,105 @@
+= Key Metrics to Monitor
+:page-topic-type: guide
+:description: The metrics that show whether a Couchbase Server service or component is healthy, what to watch for, and what to do when a metric changes.
+
+[abstract]
+{description}
+
+Add these metrics to your dashboards and alert rules first.
+For every metric a service provides, see the xref:metrics-reference:metrics-reference.adoc[Metrics Reference].
+
+[#read-the-metrics]
+== Read the Metrics
+
+You can read these metrics in the following ways:
+
+* Chart the ones the *Dashboard* of Couchbase Web Console offers.
+See xref:manage:manage-statistics/manage-statistics.adoc[Manage Statistics].
+* Query them with the xref:rest-api:rest-statistics.adoc[Statistics REST API].
+* Collect them with your own Prometheus server.
+See xref:manage:monitor/set-up-prometheus-for-monitoring.adoc[].
+
+Many metrics are counters: running totals that each node reports for itself.
+Watch how much a counter increases over a time window, such as 5 minutes, rather than its total.
+The Prometheus `increase()` and `rate()` functions do this.
+A gauge, such as a backlog, reports a current value: watch its level and its trend.
+
+[#eventing-service]
+== Eventing Service
+
+In a healthy Eventing Service, each function's backlog returns to near zero between bursts of mutations.
+Its failure and timeout counters stay flat.
+
+Each Eventing metric has a `functionName` label.
+For a function in the global scope, the label is the function's name.
+For a function in a scoped namespace, the label is `<bucket>/<scope>/<name>`.
+
+On the Web Console *Dashboard*, the *Failed Function Invocations* chart sums most of the failure counters in the following table.
+Use the individual metrics to find which kind of failure is increasing.
+
+[cols="2,3,2,4"]
+|===
+| Metric | What it shows | Watch for | What to do
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_dcp_backlog[`eventing_dcp_backlog`]
+| Events, such as mutations and deletions, the function has not processed yet.
+A gauge.
+| A backlog that keeps growing.
+| Check the timeout and failure metrics in this table first.
+Then increase the function's *Workers* setting (see xref:eventing:eventing-Terminologies.adoc#function-settings[Eventing Function Settings] and xref:eventing:troubleshooting-best-practices.adoc[What Happens When More Workers Are Allocated for a Function?]), or add Eventing nodes.
+Check the resident ratio of the function's source and Eventing Storage keyspaces.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_timeout_count[`eventing_timeout_count`]
+| Handler runs that exceeded the function's script timeout.
+Charted as *Eventing Timeouts*.
+| Any increase.
+| Measure how long the handler takes to run, then raise the script timeout.
+See xref:eventing:troubleshooting-best-practices.adoc[In the Cluster, I Notice a Sharp Increase in the Timeout Statistics] in Eventing Troubleshooting and Best Practices.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_on_update_failure[`eventing_on_update_failure`],
+xref:metrics-reference:eventing-service-metrics.adoc#eventing_on_delete_failure[`eventing_on_delete_failure`]
+| `OnUpdate` and `OnDelete` calls that threw an exception.
+| Any increase.
+| Read the function's xref:eventing:eventing-debugging-and-diagnosability.adoc#application-logs[application log], which records the first occurrence of each exception.
+Add `try`-`catch` blocks to the handler.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_bucket_op_exception_count[`eventing_bucket_op_exception_count`]
+| Key-Value exceptions in handler code, such as `LCB_ETMPFAIL`.
+| Any increase.
+| Raise the resident ratio of the source and destination collections: increase the bucket's memory quota, or add Data Service resources.
+Do not retry the operation inside the handler.
+See xref:eventing:troubleshooting-best-practices.adoc[Eventing Worked Fine When Application Was First Deployed But Now I Am Getting LCB_ETMPFAIL Failures] in Eventing Troubleshooting and Best Practices.
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_n1ql_op_exception_count[`eventing_n1ql_op_exception_count`]
+| {sqlpp} statements in handler code that raised an exception.
+| Any increase.
+| Read the function's xref:eventing:eventing-debugging-and-diagnosability.adoc#application-logs[application log].
+
+| xref:metrics-reference:eventing-service-metrics.adoc#eventing_timer_create_failure[`eventing_timer_create_failure`],
+xref:metrics-reference:eventing-service-metrics.adoc#eventing_timer_callback_failure[`eventing_timer_callback_failure`]
+| Timers the handler could not create, and timer callbacks that threw an exception.
+| Any increase.
+| Read the function's xref:eventing:eventing-debugging-and-diagnosability.adoc#application-logs[application log].
+If xref:metrics-reference:eventing-service-metrics.adoc#eventing_timer_context_size_exception_counter[`eventing_timer_context_size_exception_counter`] is also increasing, the timer contexts exceed the size limit: make them smaller.
+
+| `eventing_checkpoint_failure_count`
+| Failed checkpoint writes to the Eventing Storage keyspace.
+| Any increase.
+| Keep the Eventing Storage keyspace in a Couchbase bucket that's 100% memory resident.
+See xref:eventing:eventing-Terminologies.adoc#eventing-storage[Eventing Storage].
+
+| `kv_vb_perc_mem_resident_ratio`, with `state="active"`, for the bucket that holds the Eventing Storage keyspace
+| The share of the bucket's active items held in memory.
+`1` means 100% memory resident.
+| Any value below `1`.
+| Increase that bucket's memory quota.
+
+| `eventing_worker_spawn_counter`
+| Eventing worker processes started for the function.
+When a worker process stops, Eventing starts it again and this counter increases.
+| An increase while the function stays deployed, with no deploy, pause, resume, settings change or rebalance.
+| Check the Eventing xref:eventing:eventing-debugging-and-diagnosability.adoc#system-log[system log], `eventing.log`.
+If it happens again, contact Couchbase Support.
+|===
+
+For every metric the Eventing Service provides, see xref:metrics-reference:eventing-service-metrics.adoc[Eventing Service Metrics].
