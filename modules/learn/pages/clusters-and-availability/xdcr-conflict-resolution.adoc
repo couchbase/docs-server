@@ -8,9 +8,16 @@
 [#conflicts_and_their_resolution]
 == Conflict Resolution
 
-When a source document is modified, XDCR determines whether this revision of the document must be applied to the target.
-This process is called conflict resolution, which is a fully automated process.
-XDCR supports the following two alternative conflict resolution policies:
+When an application modifies a source document, XDCR determines whether the target applies the new version.
+XDCR makes this decision for every mutation it replicates.
+It compares the metadata of the incoming version with the metadata of the target's copy.
+Most mutations involve no conflict.
+The incoming version is either a later update of the target's copy, which the target applies, or a version that the target already holds.
+You get a conflict only when applications on different clusters independently modify the same document version at around the same time.
+For more information about conflicts, see xref:learn:clusters-and-availability/xdcr-conflict-logging-feature.adoc[].
+
+The bucket's conflict resolution policy determines which metadata XDCR compares.
+XDCR supports the following 2 alternative conflict resolution policies:
 
 * Sequence number-based conflict resolution (This is the default policy). 
 * Timestamp-based conflict resolution.
@@ -62,8 +69,69 @@ The HLC:
 * Is close to physical time.
 
 The CAS of a document is used to store the HLC timestamp.
-It is a 64-bit value, with the most significant 48 bits representing the physical clock, and the least significant 16 bits representing the logical clock.
+It's a 64-bit value, with the most significant 48 bits representing the physical clock, and the least significant 16 bits representing the logical clock.
 Each mutation has its own HLC timestamp.
+
+[#how-xdcr-uses-the-timestamp]
+=== How XDCR Uses the Timestamp
+
+With timestamp-based conflict resolution, XDCR works as follows:
+
+* Couchbase Server stores the HLC timestamp of each mutation in the document's CAS.
+* XDCR does not change a document's CAS when it replicates the document.
+The replicated copy keeps the CAS that the mutation received on the cluster where an application made the change.
+* XDCR compares the CAS of the incoming version with the CAS of the target's copy, to determine whether the target applies the incoming version.
+
+Because the CAS does not change as a mutation passes from cluster to cluster, every cluster compares the same timestamps.
+After all mutations have replicated, every cluster in the topology holds the same version of the document, with the same CAS.
+Couchbase calls this state convergence.
+
+[#timestamp-convergence-example]
+=== Convergence Example in a Ring Topology
+
+The following example uses a ring topology of 3 clusters: A, B, and C.
+Cluster A replicates to B, B replicates to C, and C replicates to A.
+All 3 buckets use timestamp-based conflict resolution.
+
+This example relies on each cluster forwarding the mutations it receives through replication, which is the default behavior.
+For more information about why you must not turn off this forwarding in a ring topology, see xref:learn:clusters-and-availability/xdcr-forward-local-only.adoc[].
+
+[#convergence-single-update]
+==== A Single Update
+
+. An application connected to cluster A updates a document.
+The mutation receives timestamp T1, stored in the document's CAS.
+. XDCR replicates the mutation to cluster B.
+The incoming version is more recent than B's copy, so B applies it.
+B's copy keeps timestamp T1.
+. XDCR replicates the mutation from B to C, and C applies it in the same way.
+. XDCR replicates the mutation from C back to A.
+A already holds this version, so A does not apply it again.
+Because A does not change the document, A has nothing new to forward, and the mutation stops moving around the ring.
+
+All 3 clusters now hold the version with timestamp T1.
+
+[#convergence-concurrent-updates]
+==== Concurrent Updates on 2 Clusters
+
+. An application connected to cluster A updates a document, and the mutation receives timestamp T1.
+. Before A's mutation reaches C, an application connected to cluster C updates the same document.
+This mutation receives the later timestamp T2.
+. XDCR replicates the T1 version from A to B, and B applies it.
+Meanwhile, XDCR replicates the T2 version from C to A.
+T2 is later than T1, so A applies the T2 version.
+. XDCR replicates the T1 version from B to C.
+C holds the T2 version, and T1 is earlier than T2, so C rejects the incoming version.
+. XDCR replicates the T2 version from A to B.
+B holds the T1 version, and T2 is later than T1, so B applies the incoming version.
+. XDCR replicates the T2 version from B to C.
+C already holds this version, so C does not apply it again, and the mutation stops moving around the ring.
+
+All 3 clusters now hold the T2 version that cluster C wrote.
+No cluster keeps the update made on cluster A at T1, because the 2 updates conflict.
+For more information about logging conflicts for review, see xref:learn:clusters-and-availability/xdcr-conflict-logging-feature.adoc[].
+
+For more information about monitoring these comparisons on each target cluster, see <<monitoring-conflict-resolution,Monitoring Conflict Resolution on the Target Cluster>>.
 
 [#ensuring_safe_failover]
 === Ensuring Safe Failover
@@ -95,12 +163,12 @@ The following examples illustrate how the two different conflict resolution poli
 
 * _Sequence-Number-based_, whereby the document with the higher number of updates wins.
 A hit-counter, for a website, is stored as a document within Couchbase Server: a value within the document is incremented each time the website is accessed.
-In the event of conflict, the document-version that contains the higher count is the more useful, since it is more closely reflective of the actual count.
+In the event of conflict, the document-version that contains the higher count is the more useful, since it's more closely reflective of the actual count.
 Therefore, in this instance, conflict resolution based on _sequence numbers_ should be used, since it ensures that the more mutated document prevails.
 
-* _Timestamp-based_, whereby the document that is the more recently updated wins.
+* _Timestamp-based_, whereby the document that's the more recently updated wins.
 A thermometer device stores the current temperature as a document within Couchbase Server, writing new values continuously to the same key.
-In the event of conflict, the document-version more recently updated is the more useful, since it is more closely reflective of the current temperature.
+In the event of conflict, the document-version more recently updated is the more useful, since it's more closely reflective of the current temperature.
 Therefore, in this instance, timestamp-based conflict resolution should be used, since it ensures that the more recent version of the document prevails.
 
 [#aligning_source_and_target_policies]
@@ -118,8 +186,8 @@ Conflict resolution can be _monitored_, on the target cluster, by means of stati
 
 Statistics are provided to cover three scenarios: for each, two statistics are provided; corresponding to attempts respectively to modify and to delete a local document through conflict resolution.
 The statistics are provided below, according to scenario:
-note that whereas conflict resolution is performed both on the _target_ and on the _source_, these statistics only apply to conflict resolution that is performed on the _target_.
-They do _not_ provide information on conflict resolution that is performed on the source.
+note that whereas conflict resolution is performed both on the _target_ and on the _source_, these statistics only apply to conflict resolution that's performed on the _target_.
+They do _not_ provide information on conflict resolution that's performed on the source.
 
 * The incoming mutation was accepted.
 +
