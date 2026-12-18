@@ -62,6 +62,57 @@ The Index Service preserves encryption keys during file-based rebalance.
 When you use file-based rebalance to move index data between nodes, the encryption keys transfer along with the data files.
 The Index Service also enforces shard cleanup during DLI (Deferred Local Index) rebalance when encryption is enabled.
 
+[#moi-paused]
+==== Memory-Optimized Indexes in the Paused State
+
+An Index Service node that uses memory-optimized index storage can run out of memory.
+If the indexer's memory usage rises to greater than 95% of the Index Service memory quota, the indexer goes into the Paused state.
+For more information, see xref:indexes:storage-modes.adoc#memory-optimized-index-storage[Memory-Optimized Index Storage].
+
+While the indexer is paused, it does not apply encryption changes on that node.
+Applying them could increase memory usage on a node that has no memory to spare.
+The indexer rejects the following changes:
+
+* A new active data encryption key (DEK), such as when you enable encryption for a bucket or when Couchbase Server rotates a DEK.
+* A request to turn off encryption for a bucket.
+* A request to drop DEKs.
+
+Rotating the key encryption key (KEK) that encrypts a bucket's DEKs does not affect the indexer.
+
+If the indexer is in the Warmup state, it queues encryption changes.
+It applies them when it returns to the Active state.
+If the indexer goes into the Paused state before it applies a queued change, it rejects that change.
+
+Couchbase Server does not retry a change that the paused indexer rejected.
+The indexer can return to the Active state with index data that still uses the previous key, or that is still unencrypted.
+The index data stays this way until the Index Service applies a later encryption change.
+
+To avoid this:
+
+* Check that no indexer that uses memory-optimized storage is paused before you do any of the following:
++
+--
+** Enable or turn off encryption for a bucket.
+** Drop DEKs.
+--
++
+To check, look at the `indexer_state` statistic for each Index Service node.
+A paused indexer reports `Paused`.
+For more information, see xref:index-rest-stats:index.adoc#get_node_stats[Get Statistics for an Index Node].
++
+The `indexer_state` statistic shows only the current state.
+To find out whether an indexer was paused earlier, search `indexer.log` for `Indexer::handleIndexerPauseMOI Indexer State Changed to`.
+
+* If you made an encryption change while an indexer was paused, wait until it returns to the Active state.
+Then drop the bucket's DEKs.
+In some cases, the drop fails for the index data until Couchbase Server rotates the bucket's DEK.
+For more information, see xref:manage:manage-security/manually-drop-DEKs-reencrypt-data.adoc[] and xref:learn:security/encryption-key-rotation-expiration.adoc[].
+
+The Index Service reports each key that its index data uses.
+After it skips an encryption change, it keeps reporting the previous key as in use until a drop of the bucket's DEKs succeeds.
+The new key can also show as in use, because indexes that you create after the change use it.
+If the bucket's encryption status shows the previous key as still in use, the index data on some nodes might need re-encryption.
+
 ==== Observability
 
 You can check the encryption status of every index using a REST API endpoint.
