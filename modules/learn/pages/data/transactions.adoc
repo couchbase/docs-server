@@ -56,7 +56,7 @@ Consider a basic debit and credit transaction to transfer $1000.00 from Keon Hop
 
 [source,java]
 ----
-transactions.run((txnctx) -> {
+cluster.transactions().run((txnctx) -> {
     // get the account documents for Keon and Rigoberto
     var rigoberto = txnctx.get(collection, "Rigoberto");
     var rigobertoContent = rigoberto.contentAsObject();
@@ -73,12 +73,9 @@ transactions.run((txnctx) -> {
         txnctx.replace(rigoberto, rigobertoContent);
 
         keonContent.put("account_balance", keonBalance - transferAmount);
-        txnctx.replace(keon, keonContent)
+        txnctx.replace(keon, keonContent);
     } else
         throw new InsufficientFunds();
-
-   // commit transaction - optional, can be omitted
-   txnctx.commit();
 });
 ----
 
@@ -88,16 +85,21 @@ Note the use of a lambda function to express the transaction.
 The application supplies the logic for the transaction inside a lambda, including any conditional logic required, and the transactions API takes care of getting the transaction committed. If the transactions API encounters a transient error, such as a temporary conflict with another transaction, then it can rollback what has been done so far and run the lambda again.
 The application does not have to do these retries and error handling itself.
 
+The transaction commits when the lambda completes.
+To roll back the transaction, throw an exception from the lambda, as the example does when Keon has insufficient funds.
+
 NOTE: Use transactions only on documents less than 10 MB in size.
 
 For application-level transactions, create and use transactions through Couchbase SDK APIs.
 
-Here is another example that combines the usage of key-value and query operations:
+Here is another example that uses a query:
 
 [source,java]
 ----
-transactions.run((ctx) -> {
-    QueryResult qr = ctx.query(inventory, "UPDATE hotel SET price = $1 WHERE name = $2",
+var inventory = cluster.bucket("travel-sample").scope("inventory");
+
+cluster.transactions().run((ctx) -> {
+    TransactionQueryResult qr = ctx.query(inventory, "UPDATE hotel SET price = $1 WHERE name = $2",
     TransactionQueryOptions.queryOptions()
     .parameters(JsonArray.from("from £89", "Glasgow Grand Central")));
     assert(qr.metaData().metrics().get().mutationCount() == 1);
@@ -142,17 +144,17 @@ Every transaction consists of one or more KV operations, and optionally one or m
 
 A transaction begins when one of the following conditions are true:
 
-* A transactions is started from the SDK -- `transactions.run((ctx)` in the example above.
+* A transaction is started from the SDK -- `cluster.transactions().run(...)` in the examples above.
 * The xref:n1ql:n1ql-language-reference/begin-transaction.adoc[`BEGIN TRANSACTION`] statement is executed -- for example, from the Query Workbench.
-* A single query transaction which implicitly starts a transaction is executed, using `transactions.query(statement)` from the SDK, using btn:[Run as TX] from the Query Workbench, or using the `tximplicit` query parameter.
+* A single query transaction which implicitly starts a transaction is executed, using `cluster.query(statement, QueryOptions.queryOptions().asTransaction())` from the SDK, using btn:[Run as TX] from the Query Workbench, or using the `tximplicit` query parameter.
 
 === End Transaction
 
 A transaction can end when one of the following conditions are true:
 
-* A commit operation is executed -- `ctx.commit()` in the example above.
-* A rollback is executed -- `ctx.rollback()`, or by executing the xref:n1ql:n1ql-language-reference/rollback-transaction.adoc[`ROLLBACK TRANSACTION`] statement.
-* Transaction callback completes successfully, in which case the transaction is committed implicitly.
+* The lambda completes successfully, in which case the SDK commits the transaction.
+* The lambda throws an exception that the SDK does not retry, in which case the SDK rolls back the transaction.
+* In a {sqlpp} transaction, the xref:n1ql:n1ql-language-reference/commit-transaction.adoc[`COMMIT TRANSACTION`] or xref:n1ql:n1ql-language-reference/rollback-transaction.adoc[`ROLLBACK TRANSACTION`] statement is executed.
 * The application encounters an issue that can’t be resolved, in which case the transaction is automatically rolled back.
 * A transaction expiry also results in a rollback.
 
@@ -230,7 +232,8 @@ In Steps 2 and 3 in the illustration above, the transaction id and the content f
 
 === Cleanup
 
-There are safety mechanisms to ensure that leftover staged changes from a failed transaction cannot block live transactions indefinitely. These include an asynchronous cleanup process that is started with the creation of the `Transactions` object, and scans for expired transactions created by any application, on all buckets.
+There are safety mechanisms to ensure that leftover staged changes from a failed transaction cannot block live transactions indefinitely. These include an asynchronous cleanup process that the SDK runs in the background.
+It looks for expired transactions in the collections where the application's transactions store metadata, including transactions that other applications created there.
 
 For each expired attempt, cleanup commits or rolls back the documents that the attempt staged, then removes the attempt's entry from its ATR.
 The ATR documents themselves remain.
@@ -240,7 +243,7 @@ Leave the ATR documents in place.
 
 Note that if an application is not running, then this cleanup is also not running.
 
-The cleanup process is detailed in xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc#asynchronous-cleanup[Asynchronous Cleanup].
+The cleanup process is detailed in xref:java-sdk:concept-docs:transactions-cleanup.adoc[Cleanup].
 
 In Steps 5 and 6 in the illustration above, the documents “userA” and “userB” are unstaged, i.e., removed from xAttrs and replaced with the document body.
 
@@ -267,22 +270,23 @@ The metadata documents contain, for documents involved in each transaction, the 
 
 In cases where deployments need a more granular way of organizing and sharing data across buckets, scopes, and collections, a custom metadata collection with appropriate RBAC permissions can be used to control visibility.  You can also use a custom metadata collection if you wish to remove the default collection.
 
-To define a custom metadata collection, use the following configuration parameter:
+To define a custom metadata collection, set it in the transactions configuration when you connect to the cluster:
 
 [source,java]
 ----
-Transactions transactions = Transactions.create(cluster,
-        TransactionConfigBuilder.create()
-                .metadataCollection(metadataCollection));
+var keyspace = TransactionKeyspace.create("bucketName", "scopeName", "collectionName");
+
+var cluster = Cluster.connect("localhost", ClusterOptions.clusterOptions("username", "password")
+        .environment(env -> env.transactionsConfig(txn -> txn.metadataCollection(keyspace))));
 ----
 
 When specified:
 
-* Any transactions created from this Transactions object, will create and use metadata in that collection.
+* Transactions started from this `Cluster` object create and use metadata in that collection, unless a transaction sets its own metadata collection.
 
-* The asynchronous cleanup started by this Transactions object will be looking for expired transactions only in this collection.
+* The asynchronous cleanup looks for expired transactions in that collection, and in any other collection where the application's transactions store metadata.
 
-For more information, see xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc#custom-metadata-collections[Custom Metadata Collections] in the Transactions API documentation.
+For more information, see xref:java-sdk:concept-docs:transactions.adoc#custom-metadata-collections[Custom Metadata Collections] in the Transactions API documentation.
 
 [#limitations]
 == Limitations
@@ -309,7 +313,7 @@ Note that data within a single document is always updated atomically (without th
 
 * When using Query statements in a transaction, we recommend that you limit the number of mutations within a transaction as the delta table grows with every mutation resulting in increased memory usage. Use the “memory-quota” setting in the query service to manage the amount of memory consumed by delta tables.
 +
-For ETL-like loads or massive updates that need ACID guarantees, consider using xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc#single-query-transactions[single query transactions]  directly from the Query Workbench, CLI, or cbq. Single query transactions, also referred to as _implicit transactions_, do not require a delta table to be maintained.
+For ETL-like loads or massive updates that need ACID guarantees, consider using xref:java-sdk:howtos:transactions-single-query.adoc[single query transactions]  directly from the Query Workbench, CLI, or cbq. Single query transactions, also referred to as _implicit transactions_, do not require a delta table to be maintained.
 
 == Deployment Considerations
 
@@ -343,7 +347,7 @@ Transactions can be configured using a number of settings and request-level para
 |Configures how long a transaction should last before it is rolled back.
 The transaction expiry timer (which is configurable) will begin ticking once the transaction starts.
 The default value is 15 seconds. Within this timeframe, if there are concurrency or node issues, a combination of wait and retry operations are used until the transaction reaches this time.
-For more information, see xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc#error-handling[Transactions Error Handling].
+For more information, see xref:java-sdk:concept-docs:transactions-error-handling.adoc[Transactions Error Handling].
 
 |tximplicit
 |Specifies that a DML statement is a singleton transaction. By default, it is set to false.
