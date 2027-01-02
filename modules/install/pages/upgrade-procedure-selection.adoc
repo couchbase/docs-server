@@ -107,6 +107,117 @@ The main constraint of this option is that it can _only_ be used for nodes runni
 Further considerations are provided in xref:learn:clusters-and-availability/graceful-failover.adoc#advantages-and-disadvantages[Advantages and Disadvantages].
 (Note also that this option is not available when choosing to upgrade with _net-new_ systems &#8212; as in many Cloud-based deployments; since the new Data Service nodes do not have previous nodes’ data in place.)
 
+[#upgrading-index-service-nodes]
+== Upgrading Index Service Nodes
+
+The upgrade procedure you choose determines whether your indexes stay available during the upgrade, and whether Couchbase Server moves them to other nodes.
+To keep every index available, use swap rebalance to upgrade Index Service nodes.
+
+[#index-upgrade-comparison]
+.Effect of each upgrade procedure on indexes
+[cols="2,3,3,3",options="header"]
+|===
+| Procedure | Index Availability | Index Movement | When to Choose It
+
+| Swap rebalance
+| All indexes stay available.
+| All indexes on the outgoing nodes move to the incoming nodes.
+| You have a spare node, or can run the cluster with 1 node fewer.
+
+| Failover and add back
+| Indexes with a replica on another node stay available.
+Indexes without a replica are unavailable until you add the node back and rebalance.
+| Indexes stay on the node.
+They return to service after you add the node back and rebalance.
+| You need to upgrade the node in place, and every index on it has a replica on another node.
+
+| Offline upgrade
+| Indexes are unavailable during the maintenance window.
+| Indexes stay on their nodes.
+| You can stop serving data while you upgrade every node.
+|===
+
+When a swap rebalance moves an index, Couchbase Server uses one of the following methods:
+
+* It rebuilds the index on the incoming node, using data from the Data Service.
+This is the default method for self-managed clusters.
+* It copies the index files to the incoming node.
+This Couchbase Server Enterprise Edition method is called xref:learn:clusters-and-availability/rebalance-and-index-service.adoc#file-based-rebalance-fbr[File-Based Rebalance].
+Couchbase Server uses it when all of the following are true:
+** You have enabled File-Based Rebalance.
+** The cluster uses xref:learn:services-and-indexes/indexes/storage-modes.adoc#standard-index-storage[standard index storage].
+** Both nodes run version 7.6 or later.
+** The index has xref:learn:clusters-and-availability/rebalance-and-index-service.adoc#shard-affinity[shard affinity].
+
+For more information about how swap rebalance and failover differ, see xref:learn:clusters-and-availability/rebalance-and-index-service.adoc#upgrade-idx-service-swap-vs-fbr[Understanding Swap Rebalance vs Failover and Add Back Rebalance].
+
+The following examples show what happens to indexes in common upgrade scenarios.
+
+[#index-upgrade-from-7-2]
+=== Example: Swap Rebalance from 7.2 to 8.5
+
+A cluster runs version 7.2.9 or later.
+You add a spare node that runs version 8.5, remove an Index Service node, and rebalance.
+
+Couchbase Server rebuilds the indexes from the outgoing node on the incoming node.
+The outgoing node serves queries until the rebuilt indexes are ready.
+
+You then upgrade the removed node, use it to replace the next Index Service node, and repeat until every node runs version 8.5.
+
+[#index-upgrade-from-7-6]
+=== Example: Swap Rebalance from 7.6 to 8.5 with File-Based Rebalance
+
+A cluster runs version 7.6.8 or later, and File-Based Rebalance is already enabled.
+You add a spare node that runs version 8.5, remove an Index Service node, and rebalance.
+
+* Couchbase Server copies the files of each index that has shard affinity to the incoming node.
+* Couchbase Server rebuilds each index that does not have shard affinity, such as an index that you created before you enabled File-Based Rebalance and that has not moved since.
+The rebuilt index has shard affinity, so later rebalances copy its files.
+
+[#index-upgrade-two-nodes]
+=== Example: Swapping 2 Index Service Nodes at the Same Time
+
+You add 2 spare nodes that run the new version, remove 2 Index Service nodes, and rebalance.
+
+Each index on the outgoing nodes can move to either of the incoming nodes.
+Plan capacity for the 2 incoming nodes together, instead of matching each one to an outgoing node.
+
+For a detailed example, see xref:learn:clusters-and-availability/index-rebalance-use-cases.adoc#swap-rebalance-without-optimize-index-placement[Swap Rebalance without Optimize Index Placement].
+
+[#index-upgrade-failover]
+=== Example: Failing Over an Index Service Node
+
+A cluster has 2 nodes that run only the Index Service: N1 and N2.
+The index `idx_a` is on N1, with a replica on N2.
+The index `idx_b` is on N2, and has no replica.
+
+. You fail over N2 with xref:learn:clusters-and-availability/hard-failover.adoc[hard failover], because graceful failover applies to nodes that run the Data Service.
++
+N1 serves queries that use `idx_a`.
+The index `idx_b` is unavailable.
+. You upgrade N2, xref:manage:manage-nodes/recover-nodes.adoc[add it back with full recovery], and then rebalance the cluster.
++
+N2 serves both indexes again.
+
+To keep `idx_b` available throughout the upgrade, use swap rebalance for N2, or create a replica of the index on N1 first.
+
+[#index-upgrade-offline]
+=== Example: Offline Upgrade
+
+You stop serving data, upgrade every node, and bring the cluster back online.
+The indexes stay on the same nodes, and no rebalance is required.
+
+[#index-upgrade-enable-fbr]
+=== Use File-Based Rebalance After the Upgrade
+
+If you upgraded from version 7.2, or did not use File-Based Rebalance before the upgrade, you can start to use it after every node is upgraded:
+
+. xref:learn:clusters-and-availability/rebalance-and-index-service.adoc#enabling-fbr[Enable File-Based Rebalance].
+. Perform one xref:learn:clusters-and-availability/index-rebalance-use-cases.adoc#full-swap-rebalance[full swap rebalance] cycle, which requires a spare node.
+This cycle rebuilds the existing indexes with shard affinity.
+
+Later rebalances copy the index files.
+
 [#summaries-of-upgrade-procedures]
 == Summaries of Upgrade Procedures
 
