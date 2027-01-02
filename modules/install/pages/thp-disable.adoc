@@ -22,248 +22,24 @@ leading to possible OOM kill.
 
 Therefore, you must disable THP on Linux systems to ensure the optimal performance of Couchbase Server.
 
-NOTE: If you are using Rocky Linux, then <<using-thp-service,use the instructions to install the THP disabler as a system service.>>
-
-
-
-
-[#init-script]
-== Using Init Script
-
-. Create the init script.
-+
-[source,console]
-----
-vi /etc/init.d/disable-thp
-----
-+
-Add the following contents:
-+
-[source,bash]
-----
-#!/bin/bash
-### BEGIN INIT INFO
-# Provides:          disable-thp
-# Required-Start:    $local_fs
-# Required-Stop:
-# X-Start-Before:    couchbase-server
-# Default-Start:     2 3 4 5
-# Default-Stop:      0 1 6
-# Short-Description: Disable THP
-# Description:       Disables transparent huge pages (THP) on boot, to improve
-#                    Couchbase performance.
-### END INIT INFO
-
-case $1 in
-  start)
-    if [ -d /sys/kernel/mm/transparent_hugepage ]; then
-      thp_path=/sys/kernel/mm/transparent_hugepage
-    elif [ -d /sys/kernel/mm/redhat_transparent_hugepage ]; then
-      thp_path=/sys/kernel/mm/redhat_transparent_hugepage
-    else
-      return 0
-    fi
-
-    echo 'never' > ${thp_path}/enabled
-    echo 'never' > ${thp_path}/defrag
-
-    re='^[0-1]+$'
-    if [[ $(cat ${thp_path}/khugepaged/defrag) =~ $re ]]
-    then
-      # RHEL 7
-      echo 0  > ${thp_path}/khugepaged/defrag
-    else
-      # RHEL 6
-      echo 'no' > ${thp_path}/khugepaged/defrag
-    fi
-
-    unset re
-    unset thp_path
-    ;;
-esac
-----
-+
-Save and close your editor.
-
-. Make the script executable.
-+
-[source,console]
-----
-sudo chmod 755 /etc/init.d/disable-thp
-----
-
-. Configure the OS to run the script on boot.
-+
-[tabs] 
-==== 
-Red Hat-based distributions & Amazon Linux::
-+
---
-[source,console]
-----
-sudo chkconfig --add disable-thp
-----
---
-
-Ubuntu & Debian:: 
-+ 
---
-[source,console]
-----
-sudo update-rc.d disable-thp defaults
-----
---
-
-SUSE::
-+
---
-[source,console]
-----
-sudo insserv /etc/init.d/disable-thp
-----
---
-====
-
-. Override `tuned` and `ktune`, if necessary.
-+
-If you are using `tuned` or `ktune` (for example, if you are running Red Hat-based distributions 7+) you must also <<tuned-ktune,configure them to preserve the above settings after reboot>>.
-
-. Reboot the system and <<verify-thp,verify that THP is disabled>>.
-
-[#tuned-ktune]
-=== If Using `tuned` and `ktune`
-
-`tuned` and `ktune` are system monitoring and tuning tools available on Red Hat-based distributions.
-When they are in use on a system, they can be used to enable and disable THP.
-
-To disable THP in `tuned` and `ktune`, you need to edit or create a new _profile_ that sets THP to `never`.
-
-[tabs] 
-==== 
-Red Hat-based distributions 7:: 
-+
---
-. Create a new `tuned` directory for the new profile.
-+
-[source,console]
-----
-sudo mkdir /etc/tuned/no-thp
-----
-
-. Create and edit `tuned.conf`.
-+
-[source,console]
-----
-vi /etc/tuned/no-thp/tuned.conf
-----
-+
-Add the following contents:
-+
-[source,console]
-----
-[main]
-include=virtual-guest
-
-[vm]
-transparent_hugepages=never
-----
-+
-Save and close your editor.
-
-. Enable the new profile.
-+
-[source,console]
-----
-sudo tuned-adm profile no-thp
-----
---
-////
-Red Hat-based distributions 6:: 
-+
---
-. Create a new profile from an existing default profile by copying the relevant directory.
-+
-[source,console]
-----
-sudo cp -r /etc/tune-profiles/default /etc/tune-profiles/no-thp
-----
-+
-In the example above, the `default` profile is the base, and the new profile is `no-thp`.
-
-. Edit `ktune.sh`.
-+
-[source,console]
-----
-vi /etc/tune-profiles/no-thp/ktune.sh
-----
-+
-Add the following line to the `start()` block of the file, before the `return 0` statement:
-+
-[source,console]
-----
-set_transparent_hugepages never
-----
-+
-Save and close your editor.
-
-. Enable the new profile.
-+
-[source,console]
-----
-sudo tuned-adm profile no-thp
-----
---
-////
-====
-
-[#verify-thp]
-== Verify THP Status
-
-You can check the THP status by issuing the following commands.
-
-* Red Hat-based distributions & Amazon Linux
-+
-[source,console]
-----
-cat /sys/kernel/mm/transparent_hugepage/enabled
-----
-+
-[source,console]
-----
-cat /sys/kernel/mm/transparent_hugepage/defrag
-----
-
-* Other Linux Variants
-+
-[source,console]
-----
-cat /sys/kernel/mm/transparent_hugepage/enabled
-----
-+
-[source,console]
-----
-cat /sys/kernel/mm/transparent_hugepage/defrag
-----
-
-If THP is properly disabled, the output of both commands should be the following:
-[source,console]
-----
-always madvise [never]
-----
+The steps on this page apply to every Linux distribution listed in xref:install-platforms.adoc[Supported Platforms].
 
 [#using-thp-service]
-== Using a THP Service
+== Disable THP with a systemd Service
+
+[[init-script]]
+A systemd service disables THP each time the system starts, before Couchbase Server starts.
 
 . Create a service file.
 +
-[source, console]
+[source,console]
 ----
-vi /etc/systemd/system/disable-thp.service
+sudo vi /etc/systemd/system/disable-thp.service
 ----
 
 . Add the service configuration details to the file and then save it.
 +
-[source, console]
+[source,ini]
 ----
 [Unit]
 Description=Disable Transparent Huge Pages (THP)
@@ -280,36 +56,103 @@ ExecStart=/bin/sh -c 'echo never | tee /sys/kernel/mm/transparent_hugepage/defra
 WantedBy=basic.target
 ----
 
-. Reload the `systemctl` files.
+. Reload the systemd configuration files.
 +
-[source, console]
+[source,console]
 ----
 sudo systemctl daemon-reload
 ----
 
 . Start the service.
 +
-[source, console]
+[source,console]
 ----
 sudo systemctl start disable-thp
 ----
 
-. Ensure that the service will start whenever the system is rebooted.
+. Enable the service, so that it starts whenever the system starts.
 +
-[source, console]
+[source,console]
 ----
 sudo systemctl enable disable-thp
 ----
 
-[#verify-thp-service]
-== Verify THP  is Disabled
+. If the system uses `tuned`, <<tuned-ktune,configure `tuned` to keep THP disabled>>.
 
-Execute the following commands to ensure the service has disabled the THP.
+. Reboot the system and <<verify-thp,verify that THP is disabled>>.
 
-[source, console]
+[#tuned-ktune]
+=== If Using `tuned`
+
+`tuned` is a system tuning service available on Red Hat-based distributions, such as Red Hat Enterprise Linux, Alma Linux, Rocky Linux and Oracle Linux.
+Some `tuned` profiles, such as `hpc-compute`, enable THP when `tuned` starts.
+To keep THP disabled, create a profile that includes the active profile and sets THP to `never`.
+
+. Find the active `tuned` profile.
++
+[source,console]
+----
+sudo tuned-adm active
+----
++
+The output names the active profile, for example:
++
+[source,console]
+----
+Current active profile: throughput-performance
+----
+
+. Create a directory for the new profile.
++
+[source,console]
+----
+sudo mkdir /etc/tuned/no-thp
+----
+
+. Create and edit `tuned.conf`.
++
+[source,console]
+----
+sudo vi /etc/tuned/no-thp/tuned.conf
+----
++
+Add the following contents, replacing `<active-profile>` with the profile name from the first step:
++
+[source,ini]
+----
+[main]
+include=<active-profile>
+
+[vm]
+transparent_hugepages=never
+transparent_hugepage.defrag=never
+----
++
+Save and close your editor.
+
+. Enable the new profile.
++
+[source,console]
+----
+sudo tuned-adm profile no-thp
+----
+
+[#verify-thp]
+== Verify THP Is Disabled
+
+[[verify-thp-service]]
+Run the following commands to display the THP settings.
+
+[source,console]
 ----
 cat /sys/kernel/mm/transparent_hugepage/enabled
 cat /sys/kernel/mm/transparent_hugepage/defrag
 ----
 
+When THP is disabled, `never` is selected in the output of both commands, for example:
 
+[source,console]
+----
+always madvise [never]
+always defer defer+madvise madvise [never]
+----

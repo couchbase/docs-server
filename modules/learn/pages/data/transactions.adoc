@@ -52,28 +52,28 @@ When query DML statements are used within a transaction, xref:n1ql:n1ql-manage/q
 
 == Using Transactions
 
-Consider a basic debit and credit transaction to transfer $1000.00 from Beth’s account to Andy’s account with an ACID transaction.
+Consider a basic debit and credit transaction to transfer $1000.00 from Keon Hoppe's account to Rigoberto Bernier's account with an ACID transaction.
 
 [source,java]
 ----
 transactions.run((txnctx) -> {
-    // get the account documents for Andy and Beth
-    var andy = txnctx.get(collection, "Andy");
-    var andyContent = andy.contentAsObject();
+    // get the account documents for Keon and Rigoberto
+    var rigoberto = txnctx.get(collection, "Rigoberto");
+    var rigobertoContent = rigoberto.contentAsObject();
 
-    int andyBalance = andyContent.getInt("account_balance");
-    var beth = txnctx.get(collection, "Beth");
+    int rigobertoBalance = rigobertoContent.getInt("account_balance");
+    var keon = txnctx.get(collection, "Keon");
 
-    var bethContent = beth.contentAsObject();
-    int bethBalance = bethContent.getInt("account_balance");
+    var keonContent = keon.contentAsObject();
+    int keonBalance = keonContent.getInt("account_balance");
 
-    // if Beth has sufficient funds, make the transfer
-    if (bethBalance > transferAmount) {
-        andyContent.put("account_balance", andyBalance + transferAmount);
-        txnctx.replace(andy, andyContent);
+    // if Keon has sufficient funds, make the transfer
+    if (keonBalance > transferAmount) {
+        rigobertoContent.put("account_balance", rigobertoBalance + transferAmount);
+        txnctx.replace(rigoberto, rigobertoContent);
 
-        bethContent.put("account_balance", bethBalance - transferAmount);
-        txnctx.replace(beth, bethContent)
+        keonContent.put("account_balance", keonBalance - transferAmount);
+        txnctx.replace(keon, keonContent)
     } else
         throw new InsufficientFunds();
 
@@ -123,8 +123,8 @@ For use-cases which need to run ad-hoc data changes, you can directly use transa
 [source,sqlpp]
 ----
 START TRANSACTION;
-UPDATE CUSTOMER SET C_BALANCE = C_BALANCE - 1000 WHERE C_FIRST="Beth";
-UPDATE CUSTOMER SET C_BALANCE = C_BALANCE + 1000 WHERE C_FIRST=“Andy”;
+UPDATE CUSTOMER SET C_BALANCE = C_BALANCE - 1000 WHERE C_FIRST="Keon";
+UPDATE CUSTOMER SET C_BALANCE = C_BALANCE + 1000 WHERE C_FIRST="Rigoberto";
 COMMIT ;
 ----
 
@@ -167,6 +167,7 @@ Note that savepoints are only available within the context of a transaction (for
 All Couchbase services only see committed data. Uncommitted transaction modifications (i.e. dirty data) are never visible to any Couchbase service.
 
 The indexes provided by the Index, Search, and Analytics services are not synchronously updated with the commits performed by transactions, and instead they are updated with _Eventual Consistency_. Hence, a query performed immediately after committing a transaction may not see the effects of the transaction.
+For how queries and key-value reads see a transaction's changes, see xref:learn:data/consistency.adoc#transactions[Consistency].
 
 The Query Service provides the transactional scan consistency parameter, `request_plus`, which allows queries to wait for indexes to be appropriately updated, following a transaction. This `request_plus` parameter ensures that your queries operate on the latest visible data.
 When a query is used inside a transaction, the transactional scan consistency is set to `request_plus` by default, and hence ensures that the query will see all the committed changes.
@@ -192,12 +193,16 @@ This also means that if a transaction fails on one cluster, the transaction shou
 Finally, when transactions are being used with XDCR, the following are strongly recommended:
 
 * Use xref:learn:clusters-and-availability/xdcr-conflict-resolution.adoc#timestamp-based-conflict-resolution[Timestamp-Based Conflict Resolution].
++
+With xref:learn:clusters-and-availability/xdcr-conflict-resolution.adoc#revision-id-based-conflict-resolution[sequence number-based conflict resolution], a transaction increments the sequence number of each document it stages, even when the transaction rolls back.
+If an application then fails over to another cluster, the document's copy on the original cluster can have a higher sequence number than a transaction committed later on the new cluster, and overwrite it.
+A bucket's conflict resolution policy is set when the bucket is created, so choose timestamp-based conflict resolution when you create a bucket for a transactional application that uses XDCR.
 
 * Always follow the steps provided in xref:learn:clusters-and-availability/xdcr-conflict-resolution.adoc#ensuring_safe_failover[Ensuring Safe Failover], to fail a transactional application from one data center to another.
 
 == Transaction Mechanics
 
-Consider the transaction example to transfer funds from Beth’s account to Andy’s account.
+Consider the transaction example to transfer funds from Keon Hoppe's account to Rigoberto Bernier's account.
 
 Assuming that the 2 documents involved in this transaction live in two different nodes, here are the high-level steps that the transaction follows:
 
@@ -227,11 +232,17 @@ In Steps 2 and 3 in the illustration above, the transaction id and the content f
 
 There are safety mechanisms to ensure that leftover staged changes from a failed transaction cannot block live transactions indefinitely. These include an asynchronous cleanup process that is started with the creation of the `Transactions` object, and scans for expired transactions created by any application, on all buckets.
 
+For each expired attempt, cleanup commits or rolls back the documents that the attempt staged, then removes the attempt's entry from its ATR.
+The ATR documents themselves remain.
+Each collection that holds transaction metadata keeps a pool of ATRs, 1,024 by default.
+Transactions create the ATRs as they need them, and later transactions reuse them.
+Leave the ATR documents in place.
+
 Note that if an application is not running, then this cleanup is also not running.
 
 The cleanup process is detailed in xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc#asynchronous-cleanup[Asynchronous Cleanup].
 
-In Steps 4 and 5 in the illustration above, the documents “userA” and “userB” are unstaged, i.e., removed from xAttrs and replaced with the document body.
+In Steps 5 and 6 in the illustration above, the documents “userA” and “userB” are unstaged, i.e., removed from xAttrs and replaced with the document body.
 
 === Committing
 
@@ -273,6 +284,21 @@ When specified:
 
 For more information, see xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc#custom-metadata-collections[Custom Metadata Collections] in the Transactions API documentation.
 
+[#limitations]
+== Limitations
+
+* *Statements in a transaction*: Use SELECT, INSERT, UPSERT, UPDATE, DELETE, MERGE, EXECUTE FUNCTION, PREPARE, and EXECUTE, together with the statements that control the transaction, such as SAVEPOINT and COMMIT.
+Run data definition statements, such as CREATE INDEX, outside the transaction.
+Inside a transaction, they return error 17002.
+For details, see xref:n1ql:n1ql-language-reference/transactions.adoc[].
+
+* *Expiration and extended attributes in {sqlpp}*: To set a document's expiration or extended attributes (XATTRs) with an INSERT, UPSERT, UPDATE, or MERGE statement, run the statement outside the transaction.
+Inside a transaction, a statement that sets either one returns error 17023.
+
+* *Expiration in Key-Value operations*: To set a document's expiration in a transaction, use the expiry option of the insert or replace operation, if your SDK's transactions API has one.
+Otherwise, set the expiration with a non-transactional operation after the transaction commits.
+For your SDK's transactions documentation, see <<related-topics>>.
+
 == Implications When Using Transactions
 
 * The number of writes required by a transactional update is greater than the number required for a non-transactional update. Thus transactional updates may be less performant than non-transactional updates.
@@ -288,6 +314,10 @@ For ETL-like loads or massive updates that need ACID guarantees, consider using 
 == Deployment Considerations
 
 If using a single node cluster (for example, during development), then note that the default number of replicas for a newly created bucket is 1. If left at this default, then all durable Key-Value writes, which are used by transactions, will fail with a DurabilityImpossibleException. This setting can be changed via xref:manage:manage-buckets/create-bucket.adoc#couchbase-bucket-settings[GUI] or xref:cli:cbcli/couchbase-cli-bucket-create.adoc#options[command line]. If changed on a bucket that already exists, the server needs to be rebalanced.
+
+Transactions use durable writes, which Couchbase Server supports on buckets with up to 2 replicas.
+Give every bucket that a transaction writes to no more than 2 replicas: on a bucket with 3 replicas, durable writes fail with a DurabilityImpossibleException.
+For details, see xref:data/durability.adoc#replica-count-restriction[Replica-Count Restriction].
 
 Use of transactions requires Network Time Protocol (NTP) to be used to synchronize time across all cluster-nodes. See xref:install:synchronize-clocks-using-ntp.adoc[Clock Sync with NTP] for details.
 
@@ -329,15 +359,15 @@ xref:n1ql:n1ql-manage/query-settings.adoc#atrcollection_req[atrcollection] for d
 
 == Related Topics
 
-* xref:cxx-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:dotnet-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:go-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:kotlin-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:nodejs-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:php-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:python-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-// * xref:ruby-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
-* xref:scala-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[]
+* xref:cxx-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the C++ SDK]
+* xref:dotnet-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the .NET SDK]
+* xref:go-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the Go SDK]
+* xref:java-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the Java SDK]
+* xref:kotlin-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the Kotlin SDK]
+* xref:nodejs-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the Node.js SDK]
+* xref:php-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the PHP SDK]
+* xref:python-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the Python SDK]
+// * xref:ruby-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the Ruby SDK]
+* xref:scala-sdk:howtos:distributed-acid-transactions-from-the-sdk.adoc[Using Couchbase Transactions with the Scala SDK]
 * xref:server:n1ql:n1ql-language-reference/transactions.adoc[]
 // end::all[]

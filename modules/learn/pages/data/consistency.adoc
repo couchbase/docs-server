@@ -1,0 +1,221 @@
+= Consistency
+:page-topic-type: concept
+:description: pass:q[Consistency describes whether a read sees the latest writes. Key-value reads of a document see its latest completed write. Indexes, Search, Views, Analytics, replicas and XDCR targets catch up a moment later, and you can choose whether a query or search waits for them.]
+:keywords: consistency, consistent, eventual consistency, scan consistency, read your own writes, request_plus, at_plus, not_bounded
+
+[abstract]
+{description}
+
+[#consistency-in-couchbase-server]
+== Consistency in Couchbase Server
+
+When your application writes a document and then reads data back, the result depends on where the read comes from.
+Couchbase Server offers 2 kinds of consistency:
+
+Immediate consistency::
+A read sees every write that finished before it.
+This is also called strong consistency.
+Key-value reads and writes of a document's active copy are immediately consistent.
+Cluster metadata, such as bucket definitions and the list of nodes, is also immediately consistent.
+
+Eventual consistency::
+A read can miss the latest writes for a short time, until the data it reads from catches up.
+Indexes, Search indexes, Views, Analytics, replica copies of documents and XDCR target clusters are all updated after the write, and are eventually consistent.
+
+Eventual consistency keeps writes and reads fast, because a write does not wait for every index and copy to update.
+When a read must include recent writes, you can ask a query, a search, an Eventing function or a View to wait until its index has caught up.
+See <<choosing-a-consistency-level>> for a comparison.
+
+[#key-value-operations]
+== Key-Value Operations
+
+Couchbase Server stores each document in a single active xref:learn:buckets-memory-and-storage/vbuckets.adoc[vBucket]: a partition of the bucket's data.
+Every write to a document goes to its active vBucket.
+A key-value read of the document from its active vBucket returns the latest completed write.
+
+A bucket can keep replica copies of each document on other nodes, as described in xref:learn:clusters-and-availability/intra-cluster-replication.adoc[].
+Replicas are updated asynchronously, so a read from a replica can return an earlier version of the document.
+Use a replica read when the active copy is unavailable, for example during a failover, and your application can accept an earlier version of the document.
+
+xref:learn:data/durability.adoc[Durability] decides how many copies of a write must exist before Couchbase Server reports success.
+It protects a write against node failure.
+While a durable write is in progress, a read of the document returns the value it had before the write.
+
+[#indexes-and-services]
+== Indexes and the Services That Use Them
+
+Several services read from indexes rather than from the documents themselves:
+
+* The xref:learn:services-and-indexes/services/index-service.adoc[Index Service], which {sqlpp} queries use.
+* The xref:learn:services-and-indexes/services/search-service.adoc[Search Service].
+* xref:learn:views/views-intro.adoc[Views].
+* The xref:learn:services-and-indexes/services/analytics-service.adoc[Analytics Service].
+
+Couchbase Server updates these indexes after each write, in the background.
+A query or search that runs straight after a write can return results that do not yet include it.
+The gap is usually short, and grows when the cluster handles many writes.
+
+Views can wait for their index to update when queried, through the xref:learn:views/views-operation.adoc#index-stale[stale parameter].
+
+[#queries]
+== Queries
+
+The `scan_consistency` request parameter sets whether a {sqlpp} query waits for its indexes to catch up before it runs:
+
+`not_bounded`::
+The default.
+The query runs at once against the indexes in their current state.
+It's the fastest option, and can miss recent writes.
+
+`request_plus`::
+The query waits until its indexes include every write made before the request.
+Use it when a query must see all recent writes, at the cost of extra wait time when the indexes are behind.
+
+`statement_plus`::
+A per-statement form of `request_plus`.
+See xref:indexes:index-replication.adoc#index-consistency[Index Consistency].
+
+`at_plus`::
+The query waits until its indexes include specific writes, named in the `scan_vector` or `scan_vectors` parameter.
+A query that sets `at_plus` without a scan vector fails.
+
+For the syntax of each parameter, see xref:n1ql:n1ql-manage/query-settings.adoc#scan_consistency[`scan_consistency`], xref:n1ql:n1ql-manage/query-settings.adoc#scan_vectors[`scan_vectors`] and xref:n1ql:n1ql-manage/query-settings.adoc#scan_wait[`scan_wait`].
+For how each level works inside the Index Service, see xref:indexes:index-replication.adoc#index-consistency[Index Consistency].
+
+In the Query Workbench, set the scan consistency in the xref:tools:query-workbench.adoc#query-preferences[Query Preferences].
+
+[#searches]
+== Searches
+
+A Search request runs at once against the Search index in its current state, and can miss recent writes.
+To make a search wait for specific writes, add a `consistency` object to the request, set its `level` to `at_plus`, and give the consistency vectors for those writes.
+The search waits until the Search index includes them, up to the request's timeout.
+
+For the syntax, see xref:search:search-request-params.adoc#consistency[Consistency Object].
+
+[#eventing]
+== Eventing
+
+The *{sqlpp} Consistency* setting of an Eventing function sets the consistency of the {sqlpp} statements the function runs:
+
+* `None`, the default, runs each statement at once, like `not_bounded`.
+* `Request` makes each statement wait for its indexes, like `request_plus`.
+
+A single `N1QL()` call in the function can override the setting.
+See xref:eventing:eventing-Terminologies.adoc#function-settings[Function Settings] and xref:eventing:eventing-language-constructs.adoc#n1ql_call[N1QL()].
+
+[#read-your-own-writes]
+== Reading Your Own Writes
+
+An application often needs a query or search to include a document it has just written.
+Use either of the following:
+
+* Wait for the writes your application made.
+Each write can return a mutation token, which identifies the position of the write in its vBucket.
+Pass the tokens as scan vectors with `at_plus` for a query, or as consistency vectors with `at_plus` for a search.
+The read waits only for those writes.
+* Wait for all writes.
+Use `request_plus` for a query when your application does not have the mutation tokens, or when the query must also see other clients' writes.
+
+Each Couchbase SDK sets scan consistency as a query option.
+For an example, see xref:java-sdk:howtos:sqlpp-queries-with-sdk.adoc[Query] in the Java SDK documentation.
+
+[#transactions]
+== Transactions
+
+xref:learn:data/transactions.adoc[Transactions] change the default scan consistency for the queries inside them:
+
+* A transaction runs as `request_plus` unless it sets `not_bounded`.
+* A statement in a transaction that sets no scan consistency inherits the transaction's.
+* A statement that sets `request_plus`, `statement_plus` or `at_plus` runs as `request_plus`.
+* A statement that sets `not_bounded` runs as `not_bounded`.
+* A statement that uses a Search index, through the `SEARCH()` function or a xref:n1ql:n1ql-language-reference/flex-indexes.adoc[Flex Index], runs as `not_bounded` while it searches.
+
+Other services see a transaction's changes only after it commits.
+Indexes then update with eventual consistency.
+To make sure a query run straight after the commit sees the changes, use `request_plus`.
+
+After the commit, Couchbase Server writes each changed document in turn.
+For a short time, a key-value read outside the transaction can return a document's earlier version.
+
+For the full rules, see xref:n1ql:n1ql-manage/query-settings.adoc#transactional-scan-consistency[Transactional Scan Consistency].
+
+[#between-clusters]
+== Between Clusters
+
+xref:learn:clusters-and-availability/xdcr-overview.adoc[Cross Data Center Replication (XDCR)] copies writes from a source bucket to a target bucket asynchronously.
+A target cluster is eventually consistent with its source: a read on the target can miss writes that the source already has.
+
+When applications write the same document on 2 clusters, XDCR uses xref:learn:clusters-and-availability/xdcr-conflict-resolution.adoc[conflict resolution] to keep the clusters consistent with each other.
+For transactions and XDCR, see xref:learn:data/transactions.adoc[Transactions].
+
+[#cluster-metadata]
+== Cluster Metadata
+
+Couchbase Server manages the list of nodes, the services on each node, bucket definitions with their scopes and collections, and the vBucket maps by consensus.
+This metadata is immediately consistent: a majority of nodes agree on each change before it takes effect.
+If half or more of the nodes cannot be contacted, the cluster loses its quorum.
+Changes such as creating a bucket or adding a node can then be made only after the nodes can be contacted again, or are failed over with an xref:learn:clusters-and-availability/hard-failover.adoc#performing-an-unsafe-failover[unsafe failover].
+
+Other settings, such as compaction and security settings, spread from node to node with eventual consistency.
+
+For more information, see xref:learn:clusters-and-availability/metadata-management.adoc[].
+
+[#choosing-a-consistency-level]
+== Choosing a Consistency Level
+
+The following table lists the options, from the most up to date to the fastest:
+
+[#consistency-options]
+.Consistency options
+[cols="2,3,1,3,2"]
+|===
+| Read | What the read includes | Default | Cost | Where to set it
+
+| Key-value read of the active copy
+| Every completed write to the document.
+| Yes
+| None.
+| Not applicable.
+
+| Query with `request_plus` or `statement_plus`; Eventing with `Request`
+| Every write made before the request.
+| No
+| Waits for the indexes to catch up, which takes longer when they're behind.
+| `scan_consistency`; Eventing *{sqlpp} Consistency*
+
+| Query or search with `at_plus`
+| The writes named in the vectors, and any earlier writes the index already has.
+| No
+| Waits for those writes only.
+Needs the mutation tokens from the writes.
+| `scan_consistency` with `scan_vector` or `scan_vectors`; Search `consistency` object
+
+| Query with `not_bounded`, search with no `consistency` object, Eventing with `None`
+| The index in its state when the read runs.
+| Yes
+| Can miss recent writes.
+| `scan_consistency`; Eventing *{sqlpp} Consistency*
+
+| Key-value read of a replica
+| The replica in its state when the read runs.
+| No
+| Can return an earlier version of the document.
+| The SDK's replica read operations.
+
+| Read on an XDCR target cluster
+| The writes that XDCR has copied so far.
+| Not applicable
+| Can miss writes the source cluster already has.
+| Not applicable.
+|===
+
+[#see-also]
+== See Also
+
+* xref:learn:data/durability.adoc[]
+* xref:learn:data/transactions.adoc[]
+* xref:indexes:index-replication.adoc[]
+* xref:n1ql:n1ql-manage/query-settings.adoc[]
+* xref:search:search-request-params.adoc[]
+* xref:learn:clusters-and-availability/metadata-management.adoc[]
