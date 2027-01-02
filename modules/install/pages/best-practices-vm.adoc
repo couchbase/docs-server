@@ -98,3 +98,70 @@ Since `unlimited` is not supported as a value, it sets the `core` and `memlock` 
 If your system has more than 100 GB RAM, increase this value to match the available RAM on the system.
 
 NOTE: The `--ulimit` flags only work on Docker 1.6 or later.
+
+[#read-only-root-filesystem]
+=== Run with a Read-Only Root Filesystem
+
+If your security policy requires containers to have a read-only root filesystem, use the `couchbase/server` image for version *[TBD: first supported version]* or later.
+
+Start the container with the `--read-only` option, and give it writable mounts for the directories that Couchbase Server writes to:
+
+[source,console]
+----
+docker run -d --name db --read-only --tmpfs /run --tmpfs /tmp \
+  -v ~/couchbase:/opt/couchbase/var \
+  -p 8091-8096:8091-8096 -p 11210-11211:11210-11211 couchbase/server:${VERSION}
+----
+
+Here, `VERSION` is the image tag of the version to run.
+Publish every port that your clients and services use, including the TLS ports.
+For more information, see xref:install:install-ports.adoc[Couchbase Server Ports].
+
+These directories must be writable:
+
+[cols="2,3,4"]
+|===
+| Directory | Contents | How to Mount It
+
+| `/run`
+| The state of the process supervisor that runs Couchbase Server
+| `--tmpfs /run`
+
+| `/tmp`
+| Temporary files and sockets
+| `--tmpfs /tmp`
+
+| `/opt/couchbase/var`
+| The node's configuration, logs, and, by default, its data
+| A host directory or a named volume, so that the data outlives the container
+
+| `/opt/couchbase/etc`
+| Configuration files that Couchbase Server updates when it starts
+| No option needed: Docker creates an anonymous volume from the image's contents.
+You can also use a new named volume.
+|===
+
+Run the container as the `root` user, which is the default, or as the `couchbase` user, with `--user 1000:1000`.
+If your platform assigns a UID to containers, configure it to use UID 1000.
+If you use the `couchbase` user, make sure that UID 1000 owns the host directory that you mount at `/opt/couchbase/var`.
+
+The `/opt/couchbase/etc` volume must start with the contents of the image that uses it:
+
+* Use an anonymous or named Docker volume, instead of a host directory.
+* When you change the image version, use a new volume for `/opt/couchbase/etc`, and mount the same `/opt/couchbase/var`.
+For the upgrade steps, see xref:install:upgrade-cluster-offline.adoc#upgrade-docker-containers[Upgrade Nodes That Run in Docker Containers].
+Mount `/opt/couchbase/var` by name or path instead of with `--volumes-from`, which also reuses the `/opt/couchbase/etc` volume.
+* With Docker Compose, run `docker compose up -d --renew-anon-volumes` after you change the image version.
+This command discards the contents of every anonymous volume of the containers that it starts.
+Before you run it, check that `/opt/couchbase/var` is already on a host directory or a named volume.
+If it's on an anonymous volume, copy its data to the new location first.
+
+If you deploy the image on Kubernetes without the Couchbase Kubernetes Operator, set `readOnlyRootFilesystem: true` in the container's security context, and define these volumes in the pod:
+
+* `emptyDir` volumes for `/run` and `/tmp`.
+* A persistent volume for `/opt/couchbase/var/lib/couchbase`.
+* An `emptyDir` volume for `/opt/couchbase/etc`, which an init container fills before Couchbase Server starts.
+Use the same Couchbase Server image for the init container.
+Mount the volume there at a different path, such as `/etc-volume`, and run `cp -a /opt/couchbase/etc/. /etc-volume/`.
+
+If you run the container as the `couchbase` user, also set `runAsUser: 1000` and `fsGroup: 1000` in the pod's security context.
